@@ -2518,6 +2518,17 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
   var ATTRS = ['title', 'placeholder', 'aria-label', 'data-label', 'alt'];
   var SKIP = {SCRIPT: 1, STYLE: 1, TEXTAREA: 1, NOSCRIPT: 1};
   var DICT = {
+    "恢复旧版备份时同时转换为 SQLite？": "Convert this older backup to SQLite during restore?",
+    "重启后将替换当前数据，登录时可能需要备份中的面板密码。转换会先在临时目录校验，失败时保留当前数据。": "Restarting will replace current data. You may need the panel password from the backup. Conversion is verified in a temporary directory before replacement.",
+    "选择转换后，历史请求、Token 和积分将存入 SQLite，后续不再写入 JSONL。账号和系统配置保留 JSON 格式。": "Historical requests, tokens and credits will move to SQLite. New usage will only be written there. Accounts and settings stay in JSON.",
+    "暂不恢复": "Decide later",
+    "仅按旧格式恢复": "Restore legacy format",
+    "恢复并转换": "Restore and convert",
+    "已安排恢复并转换，重启时可在启动日志查看进度。": "Restore and conversion scheduled. Check startup logs for progress after restart.",
+    "重启时转换历史请求、Token 和积分，后续只写入 SQLite。": "Restart to migrate historical usage and write new records only to SQLite.",
+    "原文件将保留为回退副本，请预留数据库所需空间。": "Original files are kept for rollback. Allow space for the database.",
+    "此选择对整个网关生效。转换前请先导出全量备份。": "This applies to the entire gateway. Export a full backup before converting.",
+    "SQLite 模式下用量直接入库，停止写入 JSONL。旧版数据可在重启时转换。": "SQLite stores usage directly without writing JSONL. Legacy records can be migrated at restart.",
     "SQLite 用量转换": "SQLite usage conversion",
     "正在准备转换": "Preparing conversion",
     "正在校验备份": "Checking backup",
@@ -2529,27 +2540,24 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "转换暂停，等待重试": "Conversion paused. Retrying soon.",
     "连接中断，正在重新获取进度": "Connection interrupted. Reconnecting…",
     "后台运行中，可继续使用面板。": "Running in the background. You can keep using the dashboard.",
-    "已保留 JSONL，后续用量自动同步。": "JSONL retained. New usage will sync automatically.",
-    "原始记录已保留，请在用量索引中检查跳过数量。": "Original records retained. Review the skipped count under Usage index.",
+    "历史用量已核对，新增用量只写入 SQLite。": "Usage verified. New records go directly to SQLite.",
+    "原始记录已保留，请在用量存储中检查跳过数量。": "Original records retained. Review the skipped count under Usage storage.",
     "收起提醒": "Minimize",
     "展开进度": "Show progress",
     "关闭提醒": "Dismiss",
     "用量存储升级": "Usage storage upgrade",
     "将全部用量记录转为 SQLite？": "Convert all usage records to SQLite?",
-    "导入全部历史请求、Token 和积分，后续用量自动同步。": "Import all historical requests, tokens and credits. New usage will sync automatically.",
     "已有用量记录": "Existing usage data",
-    "保留 JSONL": "Keep JSONL",
-    "首次转换前自动备份。JSONL 继续写入，可随时切回。数据库和备份需要额外空间。": "A backup is created before the first import. JSONL logging continues so you can switch back. The database and backup require additional disk space.",
-    "此选择对整个网关生效，可在「设置 → 系统与维护 → 用量索引」中更改。": "This choice applies to the entire gateway. Change it under Settings → System & Maintenance → Usage index.",
+    "保留原文件": "Keep originals",
     "继续使用 JSONL": "Stay with JSONL",
     "转换并启用": "Convert and enable",
     "下次再说": "Decide later",
     "正在保存选择…": "Saving your choice…",
     "未能保存选择，请重试。": "Could not save your choice. Please try again.",
-    "已开始后台转换，可在设置的「用量索引」中查看进度。": "Conversion started. Track progress under Usage index in Settings.",
+    "已开始后台转换，可在设置的「用量存储」中查看进度。": "Conversion started. Track progress under Usage storage in Settings.",
     "已保留 JSONL，今后不再提示。": "Kept JSONL. This prompt will no longer appear.",
     "其他页面已保存选择，已更新当前状态。": "A choice was saved in another tab. Status refreshed.",
-    "索引占用": "Index size",
+    "数据库占用": "Index size",
     "首次备份": "Initial backup",
     "最近检查": "Last check",
     "正在备份": "Backing up",
@@ -2560,14 +2568,13 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "暂时使用 JSONL，服务会自动重试。": "Using JSONL temporarily. The service will retry automatically.",
     "请检查用量目录的可用空间和写入权限。": "Check free space and write permissions in the usage directory.",
     "请查看运行日志，检查数据库文件是否可用。": "Check the runtime logs and database file.",
-    "用量索引": "Usage index",
+    "用量存储": "Usage storage",
     "启用 SQLite": "Enable SQLite",
-    "加速请求筛选、账号用量和趋势查询。首次导入会额外保存一份历史备份。少量新记录会直接参与查询。保存并重启服务后生效。": "Speeds up request filtering, account totals and trends. The first import backs up existing history. Small batches of new records appear immediately. Save and restart the service to apply changes.",
     "已保存，请重启服务": "Saved. Restart the service to apply.",
     "重启后生效": "Restart required",
     "同步中": "Syncing",
     "已回退到 JSONL": "Using JSONL fallback",
-    "已索引": "Indexed",
+    "已入库": "Indexed",
     "已跳过": "Skipped",
     "查看版本": "View realm",
     "查看全部请求与筛选": "View all requests and filters",
@@ -4542,6 +4549,17 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '小浣熊禁用总览': 'Raccoon disabled overview'
   };
   var HANT_PHRASES = {
+    "恢复旧版备份时同时转换为 SQLite？": "還原舊版備份時同時轉換為 SQLite？",
+    "重启后将替换当前数据，登录时可能需要备份中的面板密码。转换会先在临时目录校验，失败时保留当前数据。": "重啟後將替換目前資料，登入時可能需要備份中的面板密碼。轉換會先在暫存目錄驗證，失敗時保留目前資料。",
+    "选择转换后，历史请求、Token 和积分将存入 SQLite，后续不再写入 JSONL。账号和系统配置保留 JSON 格式。": "選擇轉換後，歷史請求、Token 和積分將存入 SQLite，後續不再寫入 JSONL。帳號和系統設定保留 JSON 格式。",
+    "暂不恢复": "暫不還原",
+    "仅按旧格式恢复": "僅按舊格式還原",
+    "恢复并转换": "還原並轉換",
+    "已安排恢复并转换，重启时可在启动日志查看进度。": "已安排還原並轉換，重啟時可在啟動日誌查看進度。",
+    "重启时转换历史请求、Token 和积分，后续只写入 SQLite。": "重啟時轉換歷史請求、Token 和積分，後續只寫入 SQLite。",
+    "原文件将保留为回退副本，请预留数据库所需空间。": "原始檔案將保留為回復副本，請預留資料庫所需空間。",
+    "此选择对整个网关生效。转换前请先导出全量备份。": "此選擇對整個閘道生效。轉換前請先匯出完整備份。",
+    "SQLite 模式下用量直接入库，停止写入 JSONL。旧版数据可在重启时转换。": "SQLite 模式下用量直接入庫，停止寫入 JSONL。舊版資料可在重啟時轉換。",
     "SQLite 用量转换": "SQLite 用量轉換",
     "正在准备转换": "正在準備轉換",
     "正在校验备份": "正在驗證備份",
@@ -4553,27 +4571,24 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "转换暂停，等待重试": "轉換暫停，等待重試",
     "连接中断，正在重新获取进度": "連線中斷，正在重新取得進度",
     "后台运行中，可继续使用面板。": "背景執行中，可繼續使用面板。",
-    "已保留 JSONL，后续用量自动同步。": "已保留 JSONL，後續用量自動同步。",
-    "原始记录已保留，请在用量索引中检查跳过数量。": "原始紀錄已保留，請在用量索引中檢查跳過數量。",
+    "历史用量已核对，新增用量只写入 SQLite。": "歷史用量已核對，新增用量只寫入 SQLite。",
+    "原始记录已保留，请在用量存储中检查跳过数量。": "原始紀錄已保留，請在用量存储中檢查跳過數量。",
     "收起提醒": "收合提醒",
     "展开进度": "展開進度",
     "关闭提醒": "關閉提醒",
     "用量存储升级": "用量儲存升級",
     "将全部用量记录转为 SQLite？": "將全部用量紀錄轉為 SQLite？",
-    "导入全部历史请求、Token 和积分，后续用量自动同步。": "匯入全部歷史請求、Token 和積分，後續用量自動同步。",
     "已有用量记录": "現有用量紀錄",
-    "保留 JSONL": "保留 JSONL",
-    "首次转换前自动备份。JSONL 继续写入，可随时切回。数据库和备份需要额外空间。": "首次轉換前自動備份。JSONL 繼續寫入，可隨時切回。資料庫和備份需要額外空間。",
-    "此选择对整个网关生效，可在「设置 → 系统与维护 → 用量索引」中更改。": "此選擇對整個閘道生效，可在「設定 → 系統與維護 → 用量索引」中變更。",
+    "保留原文件": "保留原始檔案",
     "继续使用 JSONL": "繼續使用 JSONL",
     "转换并启用": "轉換並啟用",
     "下次再说": "下次再說",
     "正在保存选择…": "正在儲存選擇…",
     "未能保存选择，请重试。": "無法儲存選擇，請重試。",
-    "已开始后台转换，可在设置的「用量索引」中查看进度。": "已開始背景轉換，可在設定的「用量索引」中查看進度。",
+    "已开始后台转换，可在设置的「用量存储」中查看进度。": "已開始背景轉換，可在設定的「用量存储」中查看進度。",
     "已保留 JSONL，今后不再提示。": "已保留 JSONL，今後不再提示。",
     "其他页面已保存选择，已更新当前状态。": "其他頁面已儲存選擇，已更新目前狀態。",
-    "索引占用": "索引佔用",
+    "数据库占用": "索引佔用",
     "首次备份": "首次備份",
     "最近检查": "最近檢查",
     "正在备份": "正在備份",
@@ -4584,14 +4599,13 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "暂时使用 JSONL，服务会自动重试。": "暫時使用 JSONL，服務會自動重試。",
     "请检查用量目录的可用空间和写入权限。": "請檢查用量目錄的可用空間和寫入權限。",
     "请查看运行日志，检查数据库文件是否可用。": "請查看執行日誌，檢查資料庫檔案是否可用。",
-    "用量索引": "用量索引",
+    "用量存储": "用量存储",
     "启用 SQLite": "啟用 SQLite",
-    "加速请求筛选、账号用量和趋势查询。首次导入会额外保存一份历史备份。少量新记录会直接参与查询。保存并重启服务后生效。": "加速請求篩選、帳號用量和趨勢查詢。首次匯入會額外儲存一份歷史備份。少量新紀錄會直接參與查詢。儲存並重新啟動服務後生效。",
     "已保存，请重启服务": "已儲存，請重新啟動服務",
     "重启后生效": "重新啟動後生效",
     "同步中": "同步中",
     "已回退到 JSONL": "已回退到 JSONL",
-    "已索引": "已索引",
+    "已入库": "已入库",
     "已跳过": "已跳過",
     "总览": "總覽",
     "模型目录": "模型目錄",
@@ -6296,40 +6310,41 @@ html[data-ui="next"] .theme-style-group + .theme-sep{display:none!important}
 @media(max-width:820px){
   #conversionNotice { right:12px; bottom:calc(78px + env(safe-area-inset-bottom)); width:min(364px,calc(100vw - 24px)); }
 }
-#usageUpgrade {
+:is(#usageUpgrade,#legacyRestore) {
   padding:24px; width:min(492px,calc(100vw - 28px)); box-sizing:border-box;
   max-height:calc(100dvh - 36px); overflow:auto; color:var(--fg);
   background:var(--panel); border:1px solid var(--line); border-radius:18px;
   box-shadow:0 18px 80px rgba(10,20,46,.22); font-size:14px; line-height:1.65;
 }
-#usageUpgrade::backdrop { background:rgba(16,24,40,.48); backdrop-filter:blur(3px); }
-#usageUpgrade .upgrade-kicker { display:flex;align-items:center;gap:8px;color:var(--accent);font-size:13px;font-weight:600; }
-#usageUpgrade h2 { margin:12px 0 8px; font-size:21px; letter-spacing:0; line-height:1.35; }
-#usageUpgrade p { margin:0; color:var(--dim); }
-#usageUpgrade .upgrade-summary {
+:is(#usageUpgrade,#legacyRestore)::backdrop { background:rgba(16,24,40,.48); backdrop-filter:blur(3px); }
+:is(#usageUpgrade,#legacyRestore) .upgrade-kicker { display:flex;align-items:center;gap:8px;color:var(--accent);font-size:13px;font-weight:600; }
+:is(#usageUpgrade,#legacyRestore) h2 { margin:12px 0 8px; font-size:21px; letter-spacing:0; line-height:1.35; }
+:is(#usageUpgrade,#legacyRestore) p { margin:0; color:var(--dim); }
+:is(#usageUpgrade,#legacyRestore) .upgrade-summary {
   padding:14px 16px; margin:18px 0 12px; border-radius:12px; background:var(--panel2);
   border:1px solid var(--line); font-size:13px;
 }
-#usageUpgrade .upgrade-summary > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
-#usageUpgrade .upgrade-summary b { font-variant-numeric:tabular-nums; }
-#usageUpgrade .upgrade-keep { margin-left:auto; padding:1px 8px; border-radius:6px; font-size:12px; background:var(--accent-soft); color:var(--accent); }
-#usageUpgrade .upgrade-scope { font-size:12px; }
-#usageUpgrade .upgrade-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:22px; }
-#usageUpgrade .upgrade-actions button { font-size:13px; min-height:38px; padding:8px 13px; }
-#usageUpgrade #usageLater { margin-right:auto; background:transparent; border:0; box-shadow:none; color:var(--dim); }
-#usageUpgrade button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-#usageUpgrade #usageLater:hover { color:var(--fg); background:var(--panel2); }
-#usageUpgrade #usageUpgradeMsg { color:var(--bad); font-size:13px; }
-#usageUpgrade #usageUpgradeMsg:empty { display:none; }
-#usageUpgrade[aria-busy="true"] #usageUpgradeMsg { color:var(--dim); }
+:is(#usageUpgrade,#legacyRestore) .upgrade-summary > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
+:is(#usageUpgrade,#legacyRestore) .upgrade-summary b { font-variant-numeric:tabular-nums; }
+:is(#usageUpgrade,#legacyRestore) .upgrade-keep { margin-left:auto; padding:1px 8px; border-radius:6px; font-size:12px; background:var(--accent-soft); color:var(--accent); }
+:is(#usageUpgrade,#legacyRestore) .upgrade-scope { font-size:12px; }
+:is(#usageUpgrade,#legacyRestore) .upgrade-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:22px; }
+:is(#usageUpgrade,#legacyRestore) .upgrade-actions button { font-size:13px; min-height:38px; padding:8px 13px; }
+:is(#usageUpgrade,#legacyRestore) #usageLater { margin-right:auto; background:transparent; border:0; box-shadow:none; color:var(--dim); }
+:is(#usageUpgrade,#legacyRestore) button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+:is(#usageUpgrade,#legacyRestore) #usageLater:hover { color:var(--fg); background:var(--panel2); }
+:is(#usageUpgrade,#legacyRestore) #usageUpgradeMsg { color:var(--bad); font-size:13px; }
+:is(#usageUpgrade,#legacyRestore) #usageUpgradeMsg:empty { display:none; }
+:is(#usageUpgrade,#legacyRestore)[aria-busy="true"] #usageUpgradeMsg { color:var(--dim); }
 @media(max-width:520px){
-  #usageUpgrade { padding:20px; }
-  #usageUpgrade h2 { font-size:19px; }
-  #usageUpgrade .upgrade-actions { flex-direction:column-reverse; margin-top:16px; }
-  #usageUpgrade .upgrade-actions button { width:100%; }
+  :is(#usageUpgrade,#legacyRestore) { padding:20px; }
+  :is(#usageUpgrade,#legacyRestore) h2 { font-size:19px; }
+  :is(#usageUpgrade,#legacyRestore) .upgrade-actions { flex-direction:column-reverse; margin-top:16px; }
+  :is(#usageUpgrade,#legacyRestore) .upgrade-actions button { width:100%; }
 }
 #usageDbDetails { margin-top: 14px; font-variant-numeric: tabular-nums; }
 #usageDbDetails[hidden], #usageDbDetails [hidden] { display: none !important; }
+#usageDbActions[hidden], #usageDbDetails .usage-db-metrics > [hidden] { display:none; }
 #usageDbDetails .usage-db-metrics {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
   gap: 14px 12px; padding: 14px 0 0; border-top: 1px solid var(--line);
@@ -10200,6 +10215,18 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
     <div id="conversionHint"></div>
   </div>
 </aside>
+<dialog id="legacyRestore" aria-labelledby="legacyRestoreTitle" aria-describedby="legacyRestoreDesc">
+  <h2 id="legacyRestoreTitle">恢复旧版备份时同时转换为 SQLite？</h2>
+  <p id="legacyRestoreDesc">重启后将替换当前数据，登录时可能需要备份中的面板密码。转换会先在临时目录校验，失败时保留当前数据。</p>
+  <div class="upgrade-summary">
+    <p>选择转换后，历史请求、Token 和积分将存入 SQLite，后续不再写入 JSONL。账号和系统配置保留 JSON 格式。</p>
+  </div>
+  <div class="upgrade-actions">
+    <button type="button" class="sec" autofocus onclick="this.closest('dialog').close()">暂不恢复</button>
+    <button type="button" class="sec" onclick="chooseDataBackup(true,false)">仅按旧格式恢复</button>
+    <button type="button" onclick="chooseDataBackup(true,true)">恢复并转换</button>
+  </div>
+</dialog>
 <dialog id="usageUpgrade" aria-labelledby="usageUpgradeTitle" aria-describedby="usageUpgradeDesc usageUpgradeBackup">
   <div class="upgrade-kicker">
     <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -10209,12 +10236,12 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
     <span>用量存储升级</span>
   </div>
   <h2 id="usageUpgradeTitle">将全部用量记录转为 SQLite？</h2>
-  <p id="usageUpgradeDesc">导入全部历史请求、Token 和积分，后续用量自动同步。</p>
+  <p id="usageUpgradeDesc">重启时转换历史请求、Token 和积分，后续只写入 SQLite。</p>
   <div class="upgrade-summary">
-    <div><span>已有用量记录</span><b id="usageUpgradeSize"></b><span class="upgrade-keep">保留 JSONL</span></div>
-    <p id="usageUpgradeBackup">首次转换前自动备份。JSONL 继续写入，可随时切回。数据库和备份需要额外空间。</p>
+    <div><span>已有用量记录</span><b id="usageUpgradeSize"></b><span class="upgrade-keep">保留原文件</span></div>
+    <p id="usageUpgradeBackup">原文件将保留为回退副本，请预留数据库所需空间。</p>
   </div>
-  <p class="upgrade-scope">此选择对整个网关生效，可在「设置 → 系统与维护 → 用量索引」中更改。</p>
+  <p class="upgrade-scope">此选择对整个网关生效。转换前请先导出全量备份。</p>
   <div id="usageUpgradeMsg" role="status"></div>
   <div class="upgrade-actions">
     <button type="button" class="sec" id="usageLater" autofocus onclick="this.closest('dialog').close()">下次再说</button>
@@ -13200,10 +13227,10 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
       <section id="usageDbSection" data-cat="system" data-settings-group="system">
         <div class="tw-section-head">
           <div>
-            <h2 class="tw-section-title">用量索引 <em id="usageDbState"></em></h2>
-            <div class="tw-help">加速请求筛选、账号用量和趋势查询。首次导入会额外保存一份历史备份。少量新记录会直接参与查询。保存并重启服务后生效。</div>
+            <h2 class="tw-section-title">用量存储 <em id="usageDbState"></em></h2>
+            <div class="tw-help">SQLite 模式下用量直接入库，停止写入 JSONL。旧版数据可在重启时转换。</div>
           </div>
-          <div class="tw-form-actions">
+          <div class="tw-form-actions" id="usageDbActions">
             <label class="tw-check-row">
               <input id="usageDbEnabled" type="checkbox" class="tw-check">
               启用 SQLite
@@ -13218,9 +13245,9 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
             <progress id="usageDbBar" max="100" aria-labelledby="usageDbPhase"></progress>
           </div>
           <div class="usage-db-metrics">
-            <div><span>已索引</span><b id="usageDbRows"></b></div>
+            <div><span>已入库</span><b id="usageDbRows"></b></div>
             <div><span>已跳过</span><b id="usageDbSkipped"></b></div>
-            <div><span>索引占用</span><b id="usageDbSize"></b></div>
+            <div><span>数据库占用</span><b id="usageDbSize"></b></div>
             <div><span>首次备份</span><b id="usageDbBackup"></b></div>
             <div><span>最近检查</span><b id="usageDbChecked"></b></div>
           </div>
@@ -27588,7 +27615,7 @@ async function decideUsageUpgrade(enable){
     if(active !== enable) toast('其他页面已保存选择，已更新当前状态。', 'ok');
     else if(!active) toast('已保留 JSONL，今后不再提示。', 'ok');
     else if(result.usage_db.state === 'off') toast('已保存，请重启服务', 'ok');
-    else if(!result.usage_db.conversion) toast('已开始后台转换，可在设置的「用量索引」中查看进度。', 'ok');
+
   } catch(e) {
     msg.textContent = '未能保存选择，请重试。';
   } finally {
@@ -27609,6 +27636,8 @@ function renderUsageIndex(info, enabled){
   const mode = info.state;
   const pending = enabled !== (mode !== 'off');
   const labels = {off:'JSONL', syncing:'同步中', fallback:'已回退到 JSONL', ready:'SQLite'};
+  const actions = document.getElementById('usageDbActions');
+  if(actions) actions.hidden = !!info.primary;
   state.dataset.mode = mode;
   state.textContent = pending ? '重启后生效' : labels[mode];
   byId('Details').hidden = mode === 'off';
@@ -27617,7 +27646,9 @@ function renderUsageIndex(info, enabled){
   byId('Skipped').textContent = info.last_sync ? info.skipped.toLocaleString() : '—';
   byId('Skipped').dataset.warn = info.skipped ? '1' : '0';
   byId('Size').textContent = usageIndexBytes(info.db_bytes);
+  if(byId('Backup').parentElement) byId('Backup').parentElement.hidden = !!info.primary;
   byId('Backup').textContent = usageIndexBytes(info.backup_bytes);
+  if(byId('Checked').parentElement) byId('Checked').parentElement.hidden = !!info.primary;
   byId('Checked').textContent = info.last_sync ?
     new Date(info.last_sync * 1000).toLocaleTimeString([], {hour12:false}) : '—';
   byId('Warning').hidden = mode !== 'fallback';
@@ -27655,7 +27686,7 @@ function conversionView(job){
   const measured = (job.phase === 'backup' || job.phase === 'index') && job.size > 0;
   const percent = complete ? 100 : measured ? Math.min(99, Math.floor(job.done * 100 / job.size)) : null;
   const hint = retry ? '暂时使用 JSONL，服务会自动重试。' :
-    complete ? (warning ? '原始记录已保留，请在用量索引中检查跳过数量。' : '已保留 JSONL，后续用量自动同步。') :
+    complete ? (warning ? '原始记录已保留，请在用量存储中检查跳过数量。' : '历史用量已核对，新增用量只写入 SQLite。') :
     job.phase === 'offline' ? '' : '后台运行中，可继续使用面板。';
   return {complete, warning, percent, hint, name:names[job.phase] || names.prepare};
 }
@@ -27747,6 +27778,13 @@ const showUsageIndex = (() => {
   function update(info, accepted){
     active = info.state !== 'off';
     renderUsageIndex(info, enabled);
+    if(info.primary && info.conversion){
+      try{
+        const key = storageKey + '.completed';
+        accepted = localStorage.getItem(key) !== info.conversion.id;
+        if(accepted) localStorage.setItem(key, info.conversion.id);
+      }catch(e){}
+    }
     notice(info.conversion, accepted);
     schedule(watching ? (phase === 'retry' ? 4000 : 900) : info.state === 'syncing' ? 1500 : 10000);
   }
@@ -27923,7 +27961,7 @@ function showDataBackup(data, message){
   const phase = (pendingDataBackup || {}).phase;
   const label = {
     ready: '备份已校验，可安排恢复。',
-    pending: '已安排恢复，重启网关后生效。',
+    pending: pendingDataBackup?.convert_sqlite ? '已安排恢复并转换，重启时可在启动日志查看进度。' : '已安排恢复，重启网关后生效。',
     restored: '恢复完成。恢复前的数据已保留。',
     failed: '恢复失败，原数据已保留。',
     cancelled: '已取消恢复。',
@@ -28000,6 +28038,7 @@ async function importDataBackup(input){
       method:'POST', headers:{'Content-Type':'application/zip'}, body:file,
     })).json();
     showDataBackup();
+    if(pendingDataBackup.storage === 'legacy') openLegacyRestore();
   }catch(e){
     showDataBackup(null, e.message);
   }finally{
@@ -28009,14 +28048,27 @@ async function importDataBackup(input){
   }
 }
 
-async function chooseDataBackup(confirmRestore){
+function openLegacyRestore(){
+  const dialog = document.getElementById('legacyRestore');
+  dialog.dataset.backupId = pendingDataBackup.id;
+  dialog.showModal();
+}
+
+async function chooseDataBackup(confirmRestore, convert){
   if(dataBackupBusy || !pendingDataBackup || !pendingDataBackup.id) return;
-  if(confirmRestore && !window.confirm('重启时将用备份替换当前数据。恢复后可能需要使用备份中的面板密码。确定安排恢复？')) return;
+  const payload = {id:pendingDataBackup.id};
+  if(confirmRestore && pendingDataBackup.storage === 'legacy'){
+    if(typeof convert !== 'boolean') return openLegacyRestore();
+    const dialog = document.getElementById('legacyRestore');
+    dialog.close();
+    if(dialog.dataset.backupId !== payload.id) return loadDataBackup();
+    payload.convert_sqlite = convert;
+  } else if(confirmRestore && !window.confirm('重启时将用备份替换当前数据。恢复后可能需要使用备份中的面板密码。确定安排恢复？')) return;
   dataBackupBusy = true;
   showDataBackup();
   try{
     pendingDataBackup = await postJSON(DATA_BACKUP_URL + (confirmRestore ? '/confirm' : '/cancel'),
-      {id:pendingDataBackup.id});
+      payload);
     showDataBackup();
   }catch(e){
     showDataBackup(null, e.message);

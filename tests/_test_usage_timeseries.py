@@ -324,27 +324,25 @@ class SQLiteUsageTests(unittest.TestCase):
                 f.write('{"at":1}\n')
             self.assertEqual(sql.upgrade_history_bytes(path), 0)
 
-    def test_accept_upgrade_starts_one_worker_and_keeps_journal(self):
+    def test_accept_upgrade_converts_at_restart_and_preserves_rollback(self):
         with mock.patch.object(wb_proxy, "ACCOUNTS_DIR", self.tmp.name), mock.patch.object(
                 wb_proxy, "_USAGE_UPGRADE_BYTES", 0):
             self.append(row(10, credit=3), row(20, credit=4))
             wb_proxy._init_usage_index()
             self.assertTrue(wb_proxy._decide_usage_upgrade(True)["usage_db_enabled"])
-            db = wb_proxy.USAGE_DB
-            try:
+            self.assertIsNone(wb_proxy.USAGE_DB)
+            with mock.patch.object(wb_proxy.wb_ledger, "CURRENT", None):
                 self.assertTrue(wb_proxy._decide_usage_upgrade(False)["usage_db_enabled"])
-                self.assertIs(db, wb_proxy.USAGE_DB)
-                until = time.monotonic() + 8
-                while db.status()["state"] != "ready" and time.monotonic() < until:
-                    time.sleep(.025)
+                wb_proxy._init_usage_index()
+                db = wb_proxy.USAGE_DB
+                self.assertTrue(db.primary)
                 self.assertEqual(db.status()["rows"], 2)
-                self.assertEqual(db.snapshot["credit"], 7)
-                self.assertEqual(db.snapshot["tokens"], 200)
-                self.assertTrue(os.path.exists(db.backup))
-                with open(self.path, "rb") as f:
+                with db.connect() as cx:
+                    self.assertEqual(cx.execute("SELECT sum(credit),sum(total_tokens) FROM events").fetchone(), (7,200))
+                self.assertFalse(os.path.exists(self.path))
+                old = os.path.join(self.tmp.name, ".wb-data-backup", "before-sqlite", "usage.jsonl")
+                with open(old, "rb") as f:
                     self.assertEqual(len(f.readlines()), 2)
-            finally:
-                db.close()
 
     def test_conversion_progress_is_distinct_from_incremental_sync(self):
         self.append(*[row(i, credit=0.25) for i in range(1200)], b"bad\n")
