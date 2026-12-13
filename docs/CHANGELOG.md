@@ -1,3 +1,21 @@
+## v2.6.1
+
+- **纯 Python 标准库 SOCKS5 代理隧道支持**（[#99](https://github.com/niyouqianma/workbuddy2api-hub/issues/99)）：
+  - 新增 [`wb_socks5.py`](../wb_socks5.py)，零第三方依赖完整实现 RFC 1928/1929 SOCKS5 与 `socks5h://` 远端 DNS 解析，支持无认证与用户名/密码认证及 IPv4/IPv6；已接入全出口账号代理测试与请求链路并纳入便携包清单。
+- **Token 刷新 401 诊断保留与批量刷新节流**（[#92](https://github.com/niyouqianma/workbuddy2api-hub/issues/92) / [#89](https://github.com/niyouqianma/workbuddy2api-hub/issues/89)）：
+  - [`wb_accounts.py`](../wb_accounts.py) 在 `Account._refresh_locked()` 遇到 `HTTPError` 时完整提取上游响应体与 `WWW-Authenticate` 响应头写入 `lastAuthError` / `lastErrorDetail`，准确识别 JSON 体内的 `invalid_grant` 吊销状态并过滤无挑战头的裸 HTML 401 误杀。
+  - [`wb_proxy.py`](../wb_proxy.py) 为手动批量 `/accounts/refresh` 补齐账号乱序与随机间隔延时（按原序返回结果，单账号刷新仍即时响应）。
+  - [`wb_scheduler.py`](../wb_scheduler.py) 定时巡检改为仅在相邻真实上游动作间延时，跳过无操作账号的空等。
+- **正文响应超时与无正文两段重试**（PR #103）：
+  - 新增 `upstream.body_timeout_seconds` 配置与无正文自动两段重试，看板展示 `auto_retry` 徽章，修复详情弹窗模型展示并适配 SQLite 主账本。
+- **媒体任务保留积分硬下限**（PR #106）：
+  - `media_budget_ok()` 按 `余额 - 本次预估 >= 保留积分` 判定，防止单次高消耗媒体任务打穿保留线。
+- **互备模型命中显示对外名**（PR #104）：
+  - 最近请求列表与详情弹窗展示 `unified_name` 徽章。
+- **账号列表排序跨自动刷新持久化**（PR #101）：
+  - 后台轮询自动刷新保留用户选择的表头排序，并保持分页模式防护。
+- **全量测试**：**383 个套件：289 个 Python + 94 个 JS，383 passed, 0 failed, 0 skipped**。
+
 ## v2.6.0
 
 ### 用量统计与性能
