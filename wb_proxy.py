@@ -106,6 +106,8 @@ import wb_mcp
 import wb_watermark
 import wb_pricing
 import wb_usage_io
+import wb_usage_sqlite
+
 import wb_keyquota
 from wb_usage_board import UsageBoard
 import wb_settings
@@ -1544,6 +1546,40 @@ def cors_origin_allowed(path):
     return path.startswith(CORS_PATH_PREFIXES)
 _lock = threading.Lock()
 _login_lock = threading.Lock()
+class _LiveUsage:
+    """Process-wide counters, with no log reads or account identifiers."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.active = 0
+        self.seconds = [None] * 60
+
+    def add_completed(self, tokens):
+        count = max(0, int(tokens or 0))
+        with self.lock:
+            now = int(time.monotonic())
+            slot = now % 60
+            bucket = self.seconds[slot]
+            if not bucket or bucket[0] != now:
+                bucket = self.seconds[slot] = [now, 0, 0]
+            bucket[1] += 1
+            bucket[2] += count
+
+    def chat_delta(self, delta):
+        with self.lock:
+            self.active += delta
+
+    def snapshot(self):
+        with self.lock:
+            now = int(time.monotonic())
+            recent = [b for b in self.seconds if b and 0 <= now - b[0] < 60]
+            return {"rpm": sum(b[1] for b in recent),
+                    "tpm": sum(b[2] for b in recent),
+                    "active_chats": self.active,
+                    "chat_limit": MAX_CONCURRENT_CHAT}
+
+
+_live_usage = _LiveUsage()
 _chat_slots = threading.BoundedSemaphore(MAX_CONCURRENT_CHAT)
 def resize_chat_slots(ready_accounts):
     """Size the chat concurrency ceiling from the pool, when asked to.
@@ -2252,11 +2288,15 @@ def _persist_usage(row, fail_label):
                 USAGE_LOG, json.dumps(row, ensure_ascii=False),
                 lambda error: log("%s: %s" % (fail_label, error))):
             return
+        if USAGE_DB is not None:
+            USAGE_DB.wake.set()
         # The daily guard is evaluated on the next request. Let its cached fold
         # observe this row immediately instead of handing the same account a
         # request for up to _STATS_TTL seconds after it crossed the limit.
         with _daily_usage_lock:
             _daily_usage["at"] = 0.0
+        if row_outcome(row) == "completed":
+            _live_usage.add_completed(row.get("total_tokens"))
     except Exception as exc:
         log("%s: %s" % (fail_label, exc))
 
@@ -6631,6 +6671,11 @@ def _usage_timeseries_scan(realm, lo, hi, step):
     # at 的类型跟着 lo 走（切片路径按 lo 的类型对齐存量的整数桶），
     # 两边的 JSON 字节才与切片逐字节一致（见 _series_slice_minutes）。
     origin = int(origin) if isinstance(lo, int) else float(origin)
+    if USAGE_DB is not None:
+        indexed = USAGE_DB.read(wb_usage_sqlite.series, realm, lo, hi, step,
+                                origin, _series_credit_entry, _SERIES_CREDITS_KEEP)
+        if indexed is not None:
+            return indexed
     # 窗口内 credit 前 50 条：大小 50 的最小堆，堆顶是当前的第 50 名。旧实现
     # 把整窗的计费行全 append 进列表、扫完再 sort 整份切前 50——排序的是上万
     # 条，留下的只有 50 条。堆把每行压到一次「比不比堆顶大」的比较，进不了
@@ -7668,7 +7713,8 @@ def _recent_reply_stamp():
             wb_pricing.usd_cny(),
             wb_pricing._file_key(wb_pricing.overrides_path()),
             wb_pricing._file_key(wb_pricing.markup_path()),
-            _recent_index_enabled(), RECENT_FILTER_SCAN_ROWS)
+            _recent_index_enabled(), RECENT_FILTER_SCAN_ROWS,
+            USAGE_DB.cache_key() if USAGE_DB is not None else None)
 
 
 def _recent_cached_entry(query_key):
@@ -7767,7 +7813,11 @@ def recent_usage(limit=100, realm=None, page=1, account=None, model=None, key=No
     total_exact = True
     capped = False
     raw_total = None
-    if filters:
+    indexed = USAGE_DB.read(wb_usage_sqlite.recent, realm, filters, cap_rows,
+                            page, limit) if USAGE_DB is not None else None
+    if indexed is not None:
+        raw_total, capped, total, total_pages, page, page_rows = indexed
+    elif filters:
         want = min(page * limit, cap_rows) if cap_rows > 0 else page * limit
         matches, scanned, truncated = _recent_scan_filtered(realm, want, filters)
         if cap_rows > 0 and len(matches) >= cap_rows:
@@ -8957,8 +9007,15 @@ def _usage_by_account_buckets():
         log_key = _usage_log_key()
         pruned_stamp = wb_usage_io.pruned_stamp(USAGE_LOG)
         if _byacct_state["buckets"] is None:
-            # 全新状态（进程刚起来）：先问 checkpoint，问不到才从零折起。
-            if not _usage_cache_adopt_by_account(_byacct_state, log_key):
+            # Seed once, then keep the cheaper incremental in-memory fold.
+            indexed = (USAGE_DB.read(wb_usage_sqlite.accounts, _fold_usage_by_account)
+                       if USAGE_DB is not None else None)
+            if indexed is not None:
+                buckets, offset = indexed
+                _byacct_state.update(buckets=buckets, offset=offset,
+                                     tail=_log_tail_signature(offset),
+                                     pruned_stamp=pruned_stamp, pruned_loaded=True)
+            elif not _usage_cache_adopt_by_account(_byacct_state, log_key):
                 _byacct_state.update({"buckets": {}, "offset": 0, "tail": b"",
                                       "pruned_stamp": pruned_stamp,
                                       "pruned_loaded": False})
@@ -11894,6 +11951,8 @@ def prune_usage_history(keep_days=None, keep_rows=None, now=None):
     freed_bytes = int(res.get("freed_bytes") or 0)
     if pruned_rows > 0:
         _invalidate_usage_after_prune()
+        if USAGE_DB is not None:
+            USAGE_DB.wake.set()
         log("usage pruned: pruned=%d kept=%d freed=%dB"
             % (pruned_rows, kept_rows, freed_bytes), tag="usage")
     disk = wb_usage_io.usage_disk_bytes(USAGE_LOG)
@@ -13903,6 +13962,51 @@ def _panel_device_token_status(accounts_dir):
         }
 
 
+USAGE_DB = None
+_USAGE_DB_LOCK = threading.Lock()
+_USAGE_UPGRADE_BYTES = 0
+
+
+def _enable_usage_index(upgrade=False):
+    global USAGE_DB
+    if USAGE_DB is None:
+        index = wb_usage_sqlite.UsageIndex(USAGE_LOG, row_realm, row_outcome, log)
+        if upgrade:
+            index.begin_conversion()
+        index.start()
+        USAGE_DB = index
+
+
+def _init_usage_index():
+    global _USAGE_UPGRADE_BYTES
+    with _USAGE_DB_LOCK:
+        _USAGE_UPGRADE_BYTES = 0
+        settings = wb_settings.load(ACCOUNTS_DIR)
+        if settings.get("usage_db_enabled") is True:
+            _enable_usage_index()
+        elif "usage_db_enabled" not in settings:
+            try:
+                _USAGE_UPGRADE_BYTES = wb_usage_sqlite.upgrade_history_bytes(USAGE_LOG)
+            except OSError as exc:
+                log("usage upgrade check unavailable (%s)" % type(exc).__name__)
+
+
+def _decide_usage_upgrade(enable):
+    """Only the first explicit decision wins, even across multiple open tabs."""
+    global _USAGE_UPGRADE_BYTES
+    with _USAGE_DB_LOCK:
+        if _USAGE_UPGRADE_BYTES and "usage_db_enabled" not in wb_settings.load(ACCOUNTS_DIR):
+            wb_settings.set_usage_db_enabled(ACCOUNTS_DIR, enable)
+            _USAGE_UPGRADE_BYTES = 0
+            if enable:
+                try:
+                    _enable_usage_index(upgrade=True)
+                except RuntimeError as exc:
+                    log("usage worker requires restart (%s)" % type(exc).__name__)
+        return {"usage_db_enabled": wb_settings.usage_db_enabled(ACCOUNTS_DIR),
+                "usage_db": USAGE_DB.status() if USAGE_DB is not None else {"state": "off"}}
+
+
 def runtime_settings_view():
     """Current panel-visible settings (never returns passwords or secrets)."""
     key = API_KEY or ""
@@ -14081,6 +14185,10 @@ def runtime_settings_view():
         "embeddings": wb_settings.embeddings_config(ACCOUNTS_DIR),
         "embeddings_minimums": dict(wb_settings.EMBEDDINGS_MINIMUMS),
         "embeddings_limits": dict(wb_settings.EMBEDDINGS_LIMITS),
+        "usage_upgrade_bytes": (_USAGE_UPGRADE_BYTES if _USAGE_UPGRADE_BYTES and
+                                "usage_db_enabled" not in wb_settings.load(ACCOUNTS_DIR) else 0),
+        "usage_db_enabled": wb_settings.usage_db_enabled(ACCOUNTS_DIR),
+        "usage_db": USAGE_DB.status() if USAGE_DB is not None else {"state": "off"},
         "log_db_enabled": wb_settings.log_db_enabled(ACCOUNTS_DIR),
         "stats_tz_beijing": wb_settings.stats_tz_beijing(ACCOUNTS_DIR),
         "log_db_max_rows": wb_settings.log_db_max_rows(ACCOUNTS_DIR),
@@ -14123,7 +14231,7 @@ def runtime_settings_view():
         "usage_dir": USAGE_DIR,
         "settings_file": wb_settings.settings_path(ACCOUNTS_DIR),
         "settings_parse_error": wb_settings.settings_load_error(ACCOUNTS_DIR),
-"version": "2.5.4",
+"version": "2.6.0-preview.7",
     }
 def current_account():
     """Account used for display purposes (health / usage summaries)."""
@@ -24809,7 +24917,7 @@ class Handler(BaseHTTPRequestHandler):
             super().finish()
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             pass
-    server_version = "wb-proxy/2.5.4"
+    server_version = "wb-proxy/2.6.0-preview.7"
     def log_message(self, fmt, *args):
         # 静默过滤前端看板高频定时心跳的正常 200 GET 请求（/logs、/usage、/accounts 轮询等）
         # 避免自增死循环刷屏与日志污染。遇 4xx/5xx 异常或所有非 GET 业务操作依然如实记录。
@@ -25754,7 +25862,7 @@ class Handler(BaseHTTPRequestHandler):
         )
         is_text_route = path in (
             "/v1/models", "/models", "/v1/balance-summary",
-            "/usage", "/v1/usage", "/usage/recent", "/usage/analytics",
+            "/usage", "/v1/usage", "/usage/recent", "/usage/analytics", "/usage/live",
             "/usage/model-credit-trend",
             "/usage/by-account", "/usage/remaining", "/usage/perf",
             "/usage/timeseries", "/usage/board", "/activity/history",
@@ -25830,6 +25938,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._get_media_models(query)
         if path in ("/usage", "/v1/usage"):
             return self._get_v1_usage(query)
+        if path == "/settings/usage-index":
+            if not self._panel_ok():
+                return self._error(401, "panel password required", "invalid_request_error")
+            index = USAGE_DB
+            status = index.status() if index is not None else {"state": "off"}
+            tag = _cache_etag("usage-index", status, status.get("last_sync") or 0)
+            return self._json_cached(200, lambda: status, lambda: tag)
+        if path == "/usage/live":
+            if not self._panel_ok():
+                return self._error(401, "panel password required", "invalid_request_error")
+            return self._json(200, _live_usage.snapshot())
         if path == "/usage/recent":
             return self._get_usage_recent(query)
         if path == "/accounts/credits/detail":
@@ -29463,6 +29582,16 @@ class Handler(BaseHTTPRequestHandler):
                 "settings_corrupt",
             )
         try:
+            if "usage_db_upgrade" in payload:
+                choice = payload["usage_db_upgrade"]
+                if len(payload) != 1 or not isinstance(choice, bool):
+                    return self._error(400, "expected a single boolean usage_db_upgrade",
+                                       "invalid_request_error")
+                try:
+                    decision = _decide_usage_upgrade(choice)
+                except OSError:
+                    return self._error(500, "cannot save usage index preference", "settings_io")
+                return self._json(200, decision)
             return Handler._apply_settings_save(self, payload)
         except wb_settings.SettingsCorrupt as exc:
             return self._error(409, str(exc), "settings_corrupt")
@@ -30198,6 +30327,14 @@ class Handler(BaseHTTPRequestHandler):
                     "invalid_request_error")
             wb_settings.set_affinity_stable_key_enabled(ACCOUNTS_DIR, raw)
             reply["affinity_stable_key_enabled"] = raw
+        if "usage_db_enabled" in payload:
+            raw = payload["usage_db_enabled"]
+            if not isinstance(raw, bool):
+                return self._error(400, "usage_db_enabled must be true or false",
+                                   "invalid_request_error")
+            with _USAGE_DB_LOCK:
+                wb_settings.set_usage_db_enabled(ACCOUNTS_DIR, raw)
+            reply["usage_db_enabled"] = raw
         if "log_db_enabled" in payload or "log_db_max_rows" in payload \
                 or "log_db_max_days" in payload or "log_db_max_bytes" in payload:
             # 日志落库（默认关闭）：开关与三条保留上限一次提交里可以任选子集，
@@ -33784,9 +33921,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._anthropic_rate_limited(
                         RateLimited(None, message, wait=5, message=message,
                                     reset_at=time.time() + 5, error_code="pool_busy"))
+                _live_usage.chat_delta(1)
                 try:
                     return self._handle_messages(payload)
                 finally:
+                    _live_usage.chat_delta(-1)
                     _chat_slots.release()
             # Both OpenAI-shaped routes below can hold a thread for up to 600s.
             # Take a slot for the duration; release it in finally so every early
@@ -33799,9 +33938,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._rate_limited(
                     RateLimited(None, message, wait=5, message=message,
                                 reset_at=time.time() + 5, error_code="pool_busy"))
+            _live_usage.chat_delta(1)
             try:
                 return self._dispatch_chat_post(path, payload)
             finally:
+                _live_usage.chat_delta(-1)
                 _chat_slots.release()
         finally:
             _release_key_slot(self.key_entry)
@@ -35070,7 +35211,7 @@ def _start_usage_warmup():
 
 
 def _serve_forever(args):
-    global USAGE_BOARD
+    global USAGE_BOARD, USAGE_DB, _USAGE_UPGRADE_BYTES
     try:
         server = GatewayServer((args.host, args.port), Handler)
     except OSError as exc:
@@ -35103,6 +35244,7 @@ def _serve_forever(args):
     # stores a raw pointer, so a collected callback would crash on close.
     _ctrl_handler = install_console_close_handler()
     try:
+        _init_usage_index()
         USAGE_BOARD = _start_usage_board()
         _start_usage_warmup()
         server.serve_forever()
@@ -35112,6 +35254,11 @@ def _serve_forever(args):
         if USAGE_BOARD is not None:
             USAGE_BOARD.close()
             USAGE_BOARD = None
+        with _USAGE_DB_LOCK:
+            _USAGE_UPGRADE_BYTES = 0
+            if USAGE_DB is not None:
+                USAGE_DB.close()
+                USAGE_DB = None
         try:
             server.server_close()
         except Exception:

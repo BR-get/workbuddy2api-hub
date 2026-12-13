@@ -3194,6 +3194,17 @@ def set_realm_fallback_enabled(accounts_dir, enabled):
     return enabled
 
 
+def usage_db_enabled(accounts_dir):
+    return load(accounts_dir).get("usage_db_enabled") is True
+
+
+def set_usage_db_enabled(accounts_dir, enabled):
+    with _lock:
+        data = load(accounts_dir)
+        data["usage_db_enabled"] = bool(enabled)
+        save(accounts_dir, data)
+
+
 def log_db_enabled(accounts_dir):
     """Whether runtime logs are also appended to usage/logs.sqlite3.
 

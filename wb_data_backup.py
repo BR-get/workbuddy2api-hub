@@ -123,7 +123,8 @@ def _skip(group, parts):
     if any(part.casefold() == CONTROL or part.endswith((".tmp", ".lock")) for part in parts):
         return True
     if group == "usage":
-        return (first == "usage.jsonl.segments" or first.startswith("usage-aggregate-cache")
+        return (first.startswith("usage.sqlite3") or first == "usage.jsonl.bak-pre-sqlite.zip"
+                or first == "usage.jsonl.segments" or first.startswith("usage-aggregate-cache")
                 or first in ("usage-summary.json", "usage-recent-index.json",
                              "logs.sqlite3-wal", "logs.sqlite3-shm", "logs.sqlite3-journal"))
     return False
