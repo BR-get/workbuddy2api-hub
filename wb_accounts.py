@@ -21,6 +21,7 @@ import wb_atrest
 import wb_catalog
 import wb_identity
 import wb_settings
+import wb_socks5
 import wb_tiers
 import wb_upstream_pool
 import wb_webagent
@@ -290,9 +291,9 @@ def opener_for_proxy(proxy):
     with _OPENER_LOCK:
         opener = _OPENER_CACHE.get(proxy)
         if opener is None:
-            opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-            )
+            ctx = (wb_upstream_pool.shared_ssl_context()
+                   if wb_socks5.is_socks5_proxy(proxy) else None)
+            opener = wb_socks5.build_opener(proxy, context=ctx)
             _OPENER_CACHE[proxy] = opener
         return opener
 

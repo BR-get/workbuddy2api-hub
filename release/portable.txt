@@ -100,6 +100,7 @@ wb_raccoon.py
 wb_rescue.py
 wb_scheduler.py
 wb_settings.py
+wb_socks5.py
 wb_stats_alias.py
 wb_tasks.py
 wb_board_rollups.py
