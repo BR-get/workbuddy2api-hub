@@ -32560,14 +32560,33 @@ class Handler(BaseHTTPRequestHandler):
             targets = list(POOL.accounts)
         group = str(payload.get("group") or "").strip()
         if group:
-            targets = [a for a in targets if a is not None and a.group == group]
-        results = []
-        for account in targets:
-            if account is None:
-                continue
+            orig_targets = [a for a in targets if a is not None and a.group == group]
+        else:
+            orig_targets = [a for a in targets if a is not None]
+        work_targets = list(orig_targets)
+        if not uid and len(work_targets) > 1:
+            random.shuffle(work_targets)
+        results_by_id = {}
+        upstream_sent = False
+        for account in work_targets:
+            will_call_upstream = (
+                not getattr(account, "is_api_key", False)
+                and getattr(account, "refresh_token", True) not in ("", None)
+            )
+            if not uid and will_call_upstream and upstream_sent:
+                delay = wb_settings.sample_checkin_delay(ACCOUNTS_DIR)
+                if delay > 0:
+                    time.sleep(delay)
             ok = account.refresh()
             account.save(ACCOUNTS_DIR)
-            results.append({"uid": account.uid, "ok": ok, "error": account.last_error})
+            results_by_id[id(account)] = {
+                "uid": account.uid,
+                "ok": ok,
+                "error": account.last_error,
+            }
+            if will_call_upstream:
+                upstream_sent = True
+        results = [results_by_id[id(a)] for a in orig_targets]
         return self._json_panel(200, {"results": results})
 
     def _route_accounts_sync_profile(self, payload):

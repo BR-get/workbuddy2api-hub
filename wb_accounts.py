@@ -2581,7 +2581,7 @@ class Account(object):
             payload = http_json(url, data=b"{}", method="POST", headers=headers, timeout=30,
                                 proxy=self.proxy)
         except Exception as exc:
-            err_msg = str(exc)
+            err_msg = _format_http_error(exc, limit=300)
             if is_refresh_revoked_error(err_msg):
                 self.refresh_revoked = True
                 self.token_expired = True
@@ -2597,7 +2597,7 @@ class Account(object):
                         self.save(os.path.dirname(self.path))
                     except Exception:
                         pass
-            elif "401" in err_msg or "Authorization" in err_msg or "Unauthorized" in err_msg:
+            elif _auth_failure_text(err_msg):
                 self.token_expired = True
                 self.auth_failed_401 = True
                 self.last_auth_error = err_msg[:500]
@@ -2609,7 +2609,7 @@ class Account(object):
                     except Exception:
                         pass
             else:
-                self._set_last_error("refresh failed: %s" % exc)
+                self._set_last_error("refresh failed: %s" % err_msg, detail=err_msg)
             return False
         data = (payload.get("data") or {})
         data = data.get("data") or data
@@ -4462,6 +4462,24 @@ def http_error_message(exc, detail, limit=None):
     if not challenge:
         return "HTTP %s: %s" % (code, body)
     return "HTTP %s (%s%s): %s" % (code, AUTH_CHALLENGE_MARK, challenge, body)
+
+
+def _format_http_error(exc, limit=300):
+    """Extract WWW-Authenticate header and response body from an HTTPError."""
+    if isinstance(exc, urllib.error.HTTPError):
+        body = ""
+        try:
+            raw = exc.read()
+            if isinstance(raw, bytes):
+                body = raw.decode("utf-8", errors="replace").strip()
+            elif raw:
+                body = str(raw).strip()
+        except Exception:
+            body = ""
+        if not body:
+            body = str(getattr(exc, "reason", "") or "").strip()
+        return http_error_message(exc, body, limit=limit)
+    return str(exc)
 
 
 def _auth_failure_text(text):
