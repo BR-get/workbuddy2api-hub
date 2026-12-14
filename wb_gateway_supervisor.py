@@ -255,6 +255,10 @@ class HybridSupervisor(object):
             requested_engine="go",
         )
 
+        if self.native_routes:
+            self.control.enable_native()
+            cleanup.callback(self.control.native.close)
+
         # Start loopback-only internal HTTP server before spawning Go.
         self.internal_server = proxy.GatewayServer(("127.0.0.1", 0), proxy.Handler)
         cleanup.callback(self._clear_internal)
@@ -340,9 +344,8 @@ class HybridSupervisor(object):
             _key_state = ("on (%d key(s) from the panel)" % len(_panel_keys)) if _panel_keys else "on (--api-key)"
         else:
             _key_state = "off"
-        if self.native_routes:
-            proxy.log("[WARN] this gateway supports passthrough only; requested native routes are inactive", level="WARN")
-        proxy.log(f"listening  : http://{args.host}:{args.port}/v1  (engine: go, mode: passthrough, api key: {_key_state})")
+        mode = ",".join(self.native_routes) or "passthrough"
+        proxy.log(f"listening  : http://{args.host}:{args.port}/v1  (engine: go, mode: {mode}, api key: {_key_state})")
         proxy.log(f"dashboard  : http://{args.host}:{args.port}/")
 
         while not self._stopping():

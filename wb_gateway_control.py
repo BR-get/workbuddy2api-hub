@@ -63,6 +63,12 @@ class GatewayControl:
         self.draining = False
         self.ready_event = threading.Event()
         self._lock = threading.Lock()
+        self.native = None
+
+    def enable_native(self):
+        from wb_gateway_native import Native
+        self.native = Native(self.proxy, self.epoch, self.native_routes)
+
 
     def begin_drain(self):
         with self._lock:
@@ -116,7 +122,7 @@ class GatewayControl:
                 pending = _count(data.get("pending_settlements"))
                 if data.get("version", self.go_version) != self.go_version:
                     raise ValueError("gateway version mismatch")
-                metrics = {k: _count(data[k]) for k in ("inflight", "in_flight", "queued") if k in data}
+                metrics = {k: _count(data[k]) for k in ("inflight", "in_flight", "queued", "native_attempts", "settlement_failures") if k in data}
                 if data.get("mode") == "passthrough":
                     metrics["mode"] = "passthrough"
                 if type(data.get("draining", False)) is not bool or data.get("active_engine") != "go":
@@ -126,6 +132,11 @@ class GatewayControl:
             with self._lock:
                 result.update(ok=True, active_engine="go", hits=hits, pending_settlements=pending,
                               draining=self.draining or data.get("draining", False), **metrics)
+        if self.native and result["ok"]:
+            counts = self.native.db.hybrid_counts()
+            result.update(native_routes=self.native_routes, mode="native",
+                          pending_settlements=max(counts["pending"], pending),
+                          unresolved=counts["unresolved"], blocked=self.native.blocked)
         return result
 
     def _ready(self, payload, handler):
@@ -143,6 +154,8 @@ class GatewayControl:
             _admin_port(payload.get("admin_url"))
         except ValueError:
             return handler._error(400, "invalid admin URL", "invalid_request_error")
+        if self.native and any("native_" + r not in capabilities for r in self.native_routes):
+            return handler._error(409, "missing native capability", "conflict")
         with self._lock:
             accepted = not self.draining and not self.ready_event.is_set()
             if accepted:
@@ -185,7 +198,16 @@ class GatewayControl:
                 available = self.ready_event.is_set() and not self.draining
             if not available:
                 return handler._error(503, "gateway unavailable", "server_error")
-            return handler._json(200, {"decision": "delegate", "reason": "m1_passthrough"})
+            if not self.native:
+                return handler._json(200, {"decision": "delegate", "reason": "m1_passthrough"})
+        op = path.removeprefix("/_internal/gateway/")
+        if self.native and op in ("prepare", "renew", "finish", "retry_decision", "cancel"):
+            try:
+                code, result = self.native.rpc(op, payload)
+            except Exception as exc:
+                self.proxy.log("hybrid %s failed (%s)" % (op, type(exc).__name__), level="ERROR")
+                return handler._error(503, "control unavailable", "server_error")
+            return handler._json(code, result)
         if path == "/_internal/gateway/drain":
             self.begin_drain()
             return handler._json(200, {"ok": True, "draining": True, "pending": 0})

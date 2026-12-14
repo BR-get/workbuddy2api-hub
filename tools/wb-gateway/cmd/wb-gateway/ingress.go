@@ -15,15 +15,20 @@ import (
 )
 
 type gateway struct {
-	cfg       bootstrap
-	transport *http.Transport
-	proxy     *httputil.ReverseProxy
-	stop      chan struct{}
-	mu        sync.Mutex
-	draining  bool
-	grace     time.Duration
-	inflight  int
-	hits      map[string]map[string]uint64
+	upstream          *http.Transport
+	mode              string
+	pending           int
+	attempts, unacked uint64
+	active            sync.WaitGroup
+	cfg               bootstrap
+	transport         *http.Transport
+	proxy             *httputil.ReverseProxy
+	stop              chan struct{}
+	mu                sync.Mutex
+	draining          bool
+	grace             time.Duration
+	inflight          int
+	hits              map[string]map[string]uint64
 }
 
 func (g *gateway) beginDrain(ms int) {
@@ -76,11 +81,16 @@ func strip(h http.Header) {
 
 func newGateway(b bootstrap) *gateway {
 	g := &gateway{cfg: b, stop: make(chan struct{}), grace: time.Duration(b.DrainMS) * time.Millisecond, hits: make(map[string]map[string]uint64)}
+	g.mode = "passthrough"
+	g.upstream = newUpstreamTransport()
 	if g.grace == 0 {
 		g.grace = 30 * time.Second
 	}
 	for _, kind := range []string{"delegate", "native", "rejected"} {
 		g.hits[kind] = map[string]uint64{"chat": 0, "responses": 0, "messages": 0, "other": 0}
+	}
+	if b.enabled("chat") || b.enabled("responses") || b.enabled("messages") {
+		g.mode = "native"
 	}
 	target, _ := url.Parse(b.Internal)
 	dialer := net.Dialer{Timeout: 3 * time.Second}
@@ -150,7 +160,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "CONNECT" || r.Header.Get("Upgrade") != "":
 		code = 400
 	}
-	// Decide before reading any body. M1 never issues a prepare or takes a lease.
+
 	g.mu.Lock()
 	if g.draining {
 		code = 503
@@ -167,9 +177,29 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(code), code)
 		return
 	}
-	g.hits["delegate"][key]++
+	g.active.Add(1)
 	g.inflight++
 	g.mu.Unlock()
+	defer g.active.Done()
 	defer func() { g.mu.Lock(); g.inflight--; g.mu.Unlock() }()
+	if g.cfg.enabled(key) && g.tryNative(streamWriter{w}, r, key) {
+		return
+	}
+	g.hit("delegate", key)
 	g.proxy.ServeHTTP(streamWriter{w}, r)
+}
+
+func (g *gateway) hit(bucket, key string) {
+	g.mu.Lock()
+	g.hits[bucket][key]++
+	g.mu.Unlock()
+}
+
+func (b bootstrap) enabled(key string) bool {
+	for _, k := range b.NativeRoutes {
+		if k == key {
+			return true
+		}
+	}
+	return false
 }

@@ -4,6 +4,17 @@ WORKDIR /src
 COPY tools/wb-tls-bridge/go.mod tools/wb-tls-bridge/go.sum* tools/wb-tls-bridge/main.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /wb-tls-bridge .
 
+# Optional Go ingress for Linux images (amd64 and arm64). Cross-compile
+# on the builder so the gateway build itself needs no target emulation.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS gateway
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY tools/wb-gateway/go.mod ./
+COPY tools/wb-gateway/cmd/wb-gateway/*.go ./cmd/wb-gateway/
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+    -trimpath -ldflags="-s -w" -o /wb-gateway ./cmd/wb-gateway
+
 # WorkBuddy Multi-Account Reverse Proxy Gateway
 FROM python:3.11-alpine
 
@@ -19,6 +30,9 @@ RUN apk add --no-cache tzdata ca-certificates &&     cp /usr/share/zoneinfo/${TZ
 # PyYAML is installed below solely for the optional subscription bridge.
 COPY wb_*.py dashboard.html ./
 COPY wb_webgateway/ ./wb_webgateway/
+# Python remains PID 1 and selects Python by default. WB_GATEWAY_ENGINE=go
+# opts into the supervised gateway without changing the image entry point.
+COPY --from=gateway /wb-gateway /app/bin/wb-gateway
 COPY --from=tls-bridge /wb-tls-bridge /app/bin/wb-tls-bridge
 COPY tools/wb-tls-bridge/README.md /app/licenses/wb-tls-bridge/README.md
 COPY tools/wb-tls-bridge/licenses/ /app/licenses/wb-tls-bridge/

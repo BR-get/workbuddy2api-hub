@@ -1,6 +1,6 @@
 # WorkBuddy2API-Hub 混合内核 IPC 契约规范（v1.0）
 
-> **M1 实现范围**　已实现 hello、ready、status、drain 和无业务副作用的 delegate 决策。下文的原生路由、租约、重试、结算结构属于 M2/M3 设计，当前版本不能声明原生加速。公开端口仅由 Go 监听，业务处理仍由 Python 完成。
+> **M2/M3 实现范围**　原生路由必须显式选择并使用 SQLite 主账本。Go 只执行 Python 授权的计划。首次 prepare 成功后禁止回退。重复 prepare 仅在同一租约、相同载荷且未切换账号时返回原计划。下文样例用于描述协议，实际字段及限制见 [验证报告](Report-M0-M3.md)。
 >
 > 所有控制请求必须同时包含 X-WB-Internal-Token 和 X-WB-Internal-Epoch；POST 正文还必须含匹配的 epoch。普通转发每次校验本次启动专属的 Token，并从 Go 提供的单一 X-WB-Client-IP 恢复客户端地址，继续原来的用户鉴权。向普通客户端隐藏控制端点和传输凭据。Go 会剥离外部转发头，放在其他反向代理之后时只能看到直接对端 IP，需要保留真实来源地址的部署暂时使用 Python。
 
@@ -112,7 +112,7 @@
   "detail": "body timeout after 180s"
 }
 ```
-说明：仅当 `first_content_emitted == false` 且符合正文超时两段重试或未吐块瞬时断连时批准；返回新 `attempt_id` 与更新后的 `upstream` 计划（第 1 段同号重连，第 2 段换号重连），绝不重新申请全局并发槽。
+实现限定为尚未输出任何帧、未获得用量且收到明确 HTTP 429、500、502、503 或 504 时，允许尝试一个不同的合规账号。连接或正文超时无法排除已发生扣费，保留未决记录，不自动重发。与原设计的两段正文重试存在差异。
 
 ### 3. `POST /_internal/gateway/finish`
 请求体：

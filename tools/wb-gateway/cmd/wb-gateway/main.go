@@ -31,14 +31,15 @@ const (
 )
 
 type bootstrap struct {
-	Major    int    `json:"protocol_major"`
-	Minor    int    `json:"protocol_minor"`
-	Epoch    string `json:"epoch"`
-	Token    string `json:"ipc_token"`
-	Internal string `json:"internal_url"`
-	Listen   string `json:"listen_addr"`
-	DrainMS  int    `json:"drain_timeout_ms"`
-	Version  string `json:"version"`
+	NativeRoutes []string `json:"native_routes"`
+	Major        int      `json:"protocol_major"`
+	Minor        int      `json:"protocol_minor"`
+	Epoch        string   `json:"epoch"`
+	Token        string   `json:"ipc_token"`
+	Internal     string   `json:"internal_url"`
+	Listen       string   `json:"listen_addr"`
+	DrainMS      int      `json:"drain_timeout_ms"`
+	Version      string   `json:"version"`
 }
 
 func (b bootstrap) validate() error {
@@ -75,9 +76,15 @@ func (b bootstrap) handshake(ctx context.Context, admin, public string) error {
 		method := "GET"
 		if step == "ready" {
 			method = "POST"
+			caps := []string{"passthrough"}
+			for _, k := range []string{"chat", "responses", "messages"} {
+				if b.enabled(k) {
+					caps = append(caps, "native_"+k)
+				}
+			}
 			data, _ := json.Marshal(map[string]any{
 				"epoch": b.Epoch, "protocol_major": major, "protocol_minor": minor,
-				"version": version, "capabilities": []string{"passthrough"},
+				"version": version, "capabilities": caps,
 				"admin_url": admin, "listen_addr": public,
 			})
 			body = bytes.NewReader(data)
@@ -133,8 +140,9 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		data, _ := json.Marshal(map[string]any{
 			"ok": true, "epoch": g.cfg.Epoch, "version": version,
-			"active_engine": "go", "mode": "passthrough", "hits": g.hits,
-			"inflight": g.inflight, "draining": g.draining, "pending_settlements": 0,
+			"active_engine": "go", "mode": g.mode, "hits": g.hits, "native_routes": g.cfg.NativeRoutes,
+			"inflight": g.inflight, "draining": g.draining, "pending_settlements": g.pending,
+			"native_attempts": g.attempts, "settlement_failures": g.unacked,
 		})
 		g.mu.Unlock()
 		w.Write(data)
@@ -153,7 +161,10 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.beginDrain(d.TimeoutMS)
-		io.WriteString(w, `{"ok":true,"draining":true,"pending":0}`)
+		g.mu.Lock()
+		pending := g.pending
+		g.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "draining": true, "pending": pending})
 	default:
 		w.WriteHeader(404)
 	}
@@ -206,6 +217,7 @@ func run(ctx context.Context, stdin io.Reader) error {
 	defer local.Close()
 	g := newGateway(b)
 	defer g.transport.CloseIdleConnections()
+	defer g.upstream.CloseIdleConnections()
 	quiet := log.New(io.Discard, "", 0)
 	admin := &http.Server{
 		Handler: http.HandlerFunc(g.admin), ErrorLog: quiet, DisableGeneralOptionsHandler: true,
@@ -237,6 +249,13 @@ func run(ctx context.Context, stdin io.Reader) error {
 	defer done()
 	if ingress.Shutdown(drain) != nil {
 		ingress.Close()
+		// Close interrupts the client sockets. Allow detached settlement RPCs to finish.
+		drained := make(chan struct{})
+		go func() { g.active.Wait(); close(drained) }()
+		select {
+		case <-drained:
+		case <-time.After(5 * time.Second):
+		}
 	}
 	// Keep status available during public drain and flush the admin ACK.
 	finish, stop := context.WithTimeout(context.Background(), time.Second)

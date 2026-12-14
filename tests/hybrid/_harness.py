@@ -120,7 +120,15 @@ def build_synthetic_env(
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("WB_", "WORKBUDDY_"))
            and k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PYTHONPATH")}
+    # credits_refresh_hours=0 stops periodic refresh only. The independent
+    # startup sweep otherwise contacts billing at t+20s and a 401 retires both
+    # synthetic accounts even while the chat mock is returning valid SSE.
+    env.pop("API_KEY", None)
     env.update(NO_PROXY="127.0.0.1,localhost", WB_PROXY_CATALOG_REMOTE="off",
+               WB_CREDITS_WARM_START="0", PYTHONDONTWRITEBYTECODE="1",
+               HOME=base_dir, USERPROFILE=base_dir, APPDATA=base_dir, LOCALAPPDATA=base_dir,
+               ACCOUNTS_DIR=acc_dir, WB_PROXY_USAGE_DIR=usage_dir,
+               WB_PROXY_CATALOG_DIR=os.path.join(base_dir, "catalog"),
                WB_MEDIA_DIR=os.path.join(base_dir, "media"),
                WB_SUBBRIDGE_DATA_DIR=os.path.join(base_dir, "bridge"))
     env["WB_CN_CHAT_UPSTREAM"] = upstream_url

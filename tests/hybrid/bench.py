@@ -496,6 +496,8 @@ def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
                     return dict(row, **warm, error="warmup failed")
             snap0 = sample_process_tree(gw.proc.pid)
             samples = [snap0]
+            origin = time.monotonic()
+            sample_times = [0.0]
             telemetry_error = threading.Event()
             stop = threading.Event()
 
@@ -503,6 +505,7 @@ def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
                 while not stop.wait(1):
                     try:
                         samples.append(sample_process_tree(gw.proc.pid))
+                        sample_times.append(time.monotonic() - origin)
                     except Exception:
                         telemetry_error.set()
                         return
@@ -518,6 +521,28 @@ def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
             _verify_hits(engine, before, gw.hybrid_status(), row)
             samples.append(snap1)
             rss = [s["rss_bytes"] for s in samples]
+            if preset == "soak":
+                sample_times.append(time.monotonic() - origin)
+                if measure_s < 7200 or sample_times[-1] < measure_s:
+                    row.update(status="failed", error="less than two hours of soak")
+                else:
+                    for key in ("rss_bytes", "handles", "threads"):
+                        first = [s[key] for t, s in zip(sample_times, samples)
+                                 if t < 3600 and key in s]
+                        last = [s[key] for t, s in zip(sample_times, samples)
+                                if measure_s - 3600 <= t < measure_s and key in s]
+                        if not first or not last or min(first + last) <= 0:
+                            row.update(status="failed", error="missing soak telemetry")
+                            continue
+                        a, b = statistics.median(first), statistics.median(last)
+                        row["first_hour_" + key] = a
+                        row["last_hour_" + key] = b
+                        if key == "rss_bytes" and b > 1.10 * a:
+                            row.update(status="failed", error="RSS growth above 10%")
+                    # Keep a compact trend for reviewing thread and FD growth.
+                    row["minute_samples"] = [
+                        {k: snap.get(k) for k in ("rss_bytes", "handles", "threads")}
+                        for snap in samples[::60]]
             if telemetry_error.is_set() or min(rss) <= 0:
                 row.update(status="failed", error="invalid process telemetry")
             row["peak_handles"] = max(s["handles"] for s in samples)
@@ -562,7 +587,7 @@ def _verify_hits(engine, before, after, row):
                 continue
             row[kind + "_chat_hits"] = end - start
             valid &= end - start == (expected if kind == target else 0)
-        for key in ("inflight", "in_flight", "queued", "pending_settlements", "draining"):
+        for key in ("inflight", "in_flight", "queued", "pending_settlements", "draining", "unresolved", "blocked", "settlement_failures"):
             row[key] = after.get(key)
             valid &= not row[key]
     row["route_valid"] = valid

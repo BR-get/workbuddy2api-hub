@@ -598,10 +598,14 @@ class MockUpstreamServer:
             frame_bytes = int(params.get("bytes", "256"))
             pad_len = max(8, frame_bytes - 140)
             chunk_str = ("S" * pad_len)[:pad_len]
-            if ttft_ms > 0:
-                await asyncio.sleep(ttft_ms / 1000.0)
+            # Pace against one monotonic timeline. Relative sleeps compound
+            # Windows timer rounding on every frame (about 6.2s for 5.05s).
+            first = time.perf_counter() + max(0, ttft_ms) / 1000.0
             parts = []
             for i in range(frames):
+                due = first + i * max(0, interval_ms) / 1000.0
+                while (remaining := due - time.perf_counter()) > 0:
+                    await asyncio.sleep(remaining)
                 writer.write(_sse_data({
                     "id": f"up-{rec.seq}", "object": "chat.completion.chunk", "model": model,
                     "choices": [{"index": 0, "delta": {"content": chunk_str}}],
@@ -609,8 +613,6 @@ class MockUpstreamServer:
                 rec.emitted_content = True
                 parts.append(chunk_str)
                 await writer.drain()
-                if i + 1 < frames and interval_ms > 0:
-                    await asyncio.sleep(interval_ms / 1000.0)
             usage = _deterministic_usage(self.state.seed, rec.seq, model, body, "".join(parts))
             await self._finish_sse(writer, rec, model, "", usage, emit_empty_delta=False)
             return

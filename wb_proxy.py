@@ -2162,7 +2162,8 @@ def _best_cached_tokens(usage):
 def record_usage(model, usage, stream=None, elapsed_ms=None, ttft_ms=None, gen_ms=None, fp=None,
                 account=None, outcome="completed", key=None, effort=None,
                 requested_model=None, fallback_from=None, realm=None, proxy_slot=None, proxy_exit=None,
-                kind="chat", media=None, request_id=None, status=None, auto_retry=False):
+                kind="chat", media=None, request_id=None, status=None, auto_retry=False,
+                build_only=False):
     """Record one finished request as exactly one JSONL row.
 
     A request without a usage block still gets a row (flagged usage_missing):
@@ -2225,7 +2226,7 @@ def record_usage(model, usage, stream=None, elapsed_ms=None, ttft_ms=None, gen_m
     # The refresher visits one account per tick, so on a large pool the cached
     # balance can be hours old; subtract this request's real cost at once so
     # reserve_credits keeps working between refreshes (#442).
-    if acc and fields.get("credit"):
+    if not build_only and acc and fields.get("credit"):
         acc.consume_credit(fields["credit"])
     # Always written, even when the caller presented no key. The empty value is
     # what separates "ran without a key" from rows written before the field
@@ -2266,6 +2267,8 @@ def record_usage(model, usage, stream=None, elapsed_ms=None, ttft_ms=None, gen_m
     if fields.get("prompt_tokens", 0) > 0:
         row["cache_hit_pct"] = round(fields.get("cached_tokens", 0) * 100.0
                                      / fields["prompt_tokens"], 1)
+    if build_only:
+        return row
     _persist_usage(row, "usage persist failed")
     try:
         t_tokens = fields.get("total_tokens", 0)
@@ -2329,6 +2332,16 @@ def record_upstream_usage(upstream, requested_model, usage, **kwargs):
                  fallback_from=fallback_from, auto_retry=auto_retry, **kwargs)
 
 
+def _after_usage_commit(row):
+    # The daily guard is evaluated on the next request. Let its cached fold
+    # observe this row immediately instead of handing the same account a
+    # request for up to _STATS_TTL seconds after it crossed the limit.
+    with _daily_usage_lock:
+        _daily_usage["at"] = 0.0
+    if row_outcome(row) == "completed":
+        _live_usage.add_completed(row.get("total_tokens"))
+
+
 def _persist_usage(row, fail_label):
     """Append one usage row as a JSONL line.
 
@@ -2345,13 +2358,7 @@ def _persist_usage(row, fail_label):
             return
         if USAGE_DB is not None and not getattr(USAGE_DB, "primary", False):
             USAGE_DB.wake.set()
-        # The daily guard is evaluated on the next request. Let its cached fold
-        # observe this row immediately instead of handing the same account a
-        # request for up to _STATS_TTL seconds after it crossed the limit.
-        with _daily_usage_lock:
-            _daily_usage["at"] = 0.0
-        if row_outcome(row) == "completed":
-            _live_usage.add_completed(row.get("total_tokens"))
+        _after_usage_commit(row)
     except Exception as exc:
         log("%s: %s" % (fail_label, exc))
 
@@ -15407,6 +15414,9 @@ def resolve_unified_model_in_payload(payload, realm, handler=None):
 def _fp_with_unified(fp, handler):
     """把本次请求命中的统一对外名并入 fingerprint，最终写进 usage 行。"""
     out = dict(fp) if isinstance(fp, dict) else {}
+    if _HYBRID_CONTROL is not None and getattr(_HYBRID_CONTROL, "native", None):
+        # Delegated chat rows share the same audit column as native rows.
+        out["request_id"] = "py_" + uuid.uuid4().hex
     name = getattr(handler, "_wb_unified_name", None)
     if name:
         out["unified_name"] = name
@@ -18432,6 +18442,14 @@ def banned_model_message(model):
             % (model, allowed))
 
 
+def _inference_kwargs(handler, fp, meta=None, custom=None, unsupported=False):
+    options = key_open_kwargs(getattr(handler, "key_entry", None))
+    prepare = getattr(handler, "_native_prepare", None)
+    if prepare is not None:
+        options["native_prepare"] = prepare(fp, meta, custom, unsupported)
+    return options
+
+
 def key_open_kwargs(entry):
     """Open-upstream kwargs carrying a key's account/model restrictions, if any.
 
@@ -20473,7 +20491,8 @@ def _fallback_model_catalog(realm):
 def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=None,
                   allow_product_switch=True,
                   pin_account=None, defer_egress_success=False,
-                  allowed_accounts=None, allowed_models=None, extra_exclude=None):
+                  allowed_accounts=None, allowed_models=None, extra_exclude=None,
+                  native_prepare=None):
     # Refresh the daily guards before picking. The scan underneath is
     # incremental and TTL-cached, so this is a stat() plus a cached dict on
     # the hot path, and an account parked by any of the guards is skipped
@@ -20898,6 +20917,11 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
             req = urllib.request.Request(chat_url, data=attempt_data, method="POST",
                                          headers=req_headers)
             req.wb_exact_headers = list(req_headers.items())
+            if native_prepare is not None:
+                # Ownership of the account slot passes to the lease here.
+                native_prepare(payload, session_key, account, model, upstream_effort_of(upstream_body, model),
+                               chat_url, req_headers, attempt_data, header_timeout, idle_timeout)
+                raise AssertionError("native_prepare returned without a plan")
             try:
                 resp = wb_accounts.urlopen(req, timeout=header_timeout,
                                            proxy=account.proxy)
@@ -24897,7 +24921,20 @@ _key_concurrency_lock = threading.Lock()
 _key_semaphores = {}
 _key_semaphore_lock = threading.Lock()
 
-def _acquire_key_slot(key_entry):
+def _wait_inference_slot(sem, cancelled=None):
+    if cancelled is None:
+        return sem.acquire(timeout=CHAT_SLOT_WAIT_SECONDS)
+    end = time.monotonic() + CHAT_SLOT_WAIT_SECONDS
+    while not cancelled.is_set():
+        left = max(0, end - time.monotonic())
+        if sem.acquire(timeout=min(0.1, left)):
+            return True
+        if not left:
+            break
+    return False
+
+
+def _acquire_key_slot(key_entry, cancelled=None):
     """Try to acquire a concurrency slot for key_entry. Returns (ok, current, limit).
 
     补丁：并发占满时不再立即返回 False（客户端会瞬间吃到 429），改用有界信号量
@@ -24934,7 +24971,7 @@ def _acquire_key_slot(key_entry):
             entry = [limit, sem]
             _key_semaphores[k_id] = entry
         sem = entry[1]
-    acquired = sem.acquire(timeout=CHAT_SLOT_WAIT_SECONDS)
+    acquired = _wait_inference_slot(sem, cancelled)
     with _key_concurrency_lock:
         if acquired:
             _key_active_concurrency[k_id] = _key_active_concurrency.get(k_id, 0) + 1
@@ -33194,7 +33231,7 @@ class Handler(BaseHTTPRequestHandler):
             upstream, account, effort, served_realm = wb_realm_fallback.open_cross_upstream(
                 chat_req, session_key=session_key, target_realm=req_realm,
                 allow_realm_fallback=wb_realm_fallback.allow_fallback(explicit_realm),
-                **key_open_kwargs(getattr(self, "key_entry", None)))
+                **_inference_kwargs(self, fp, request_meta, custom_names, ns_map or compaction))
         except PinnedAccountError as exc:
             record_error(model, exc.status, exc.message[:200],
                          elapsed_ms=int((time.time() - t_start) * 1000),
@@ -33591,7 +33628,7 @@ class Handler(BaseHTTPRequestHandler):
             upstream, account, effort, served_realm = wb_realm_fallback.open_cross_upstream(
                 chat_req, session_key=session_key, target_realm=req_realm,
                 allow_realm_fallback=wb_realm_fallback.allow_fallback(explicit_realm),
-                **key_open_kwargs(getattr(self, "key_entry", None)))
+                **_inference_kwargs(self, fp, unsupported=web_meta))
         except PinnedAccountError as exc:
             record_error(model, exc.status, exc.message[:200],
                          elapsed_ms=int((time.time() - t_start) * 1000),
@@ -34151,7 +34188,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._anthropic_error(403, message, "permission_error")
                 return self._error(403, message, "permission_error")
         # Check per-key concurrency limit (#359)
-        key_ok, cur_key_conc, max_key_conc = _acquire_key_slot(self.key_entry)
+        cancelled = getattr(self, "_native_cancelled", None)
+        key_ok, cur_key_conc, max_key_conc = (_acquire_key_slot(self.key_entry, cancelled)
+                                               if cancelled is not None else _acquire_key_slot(self.key_entry))
         if not key_ok:
             key_name = (self.key_entry or {}).get("name") or self._key_id() or "当前 Key"
             message = ("Rate limit reached: API key '%s' reached its concurrency limit (%d in flight); retry shortly"
@@ -34171,7 +34210,7 @@ class Handler(BaseHTTPRequestHandler):
             if is_messages_route:
                 if path.endswith("/count_tokens"):
                     return self._handle_messages_count_tokens(payload)
-                if not _chat_slots.acquire(timeout=CHAT_SLOT_WAIT_SECONDS):
+                if not _wait_inference_slot(_chat_slots, cancelled):
                     message = ("gateway is at its concurrent chat limit "
                                "(%d in flight); retry shortly" % MAX_CONCURRENT_CHAT)
                     record_error(payload.get("model") or "unknown", 429, message,
@@ -34183,12 +34222,13 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     return self._handle_messages(payload)
                 finally:
-                    _live_usage.chat_delta(-1)
-                    _chat_slots.release()
+                    if not getattr(self, "_native_held", False):
+                        _live_usage.chat_delta(-1)
+                        _chat_slots.release()
             # Both OpenAI-shaped routes below can hold a thread for up to 600s.
             # Take a slot for the duration; release it in finally so every early
             # return (including client disconnects) gives the slot back.
-            if not _chat_slots.acquire(timeout=CHAT_SLOT_WAIT_SECONDS):
+            if not _wait_inference_slot(_chat_slots, cancelled):
                 message = ("gateway is at its concurrent chat limit "
                            "(%d in flight); retry shortly" % MAX_CONCURRENT_CHAT)
                 record_error(payload.get("model") or "unknown", 429, message,
@@ -34200,10 +34240,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._dispatch_chat_post(path, payload)
             finally:
-                _live_usage.chat_delta(-1)
-                _chat_slots.release()
+                if not getattr(self, "_native_held", False):
+                    _live_usage.chat_delta(-1)
+                    _chat_slots.release()
         finally:
-            _release_key_slot(self.key_entry)
+            if not getattr(self, "_native_held", False):
+                _release_key_slot(self.key_entry)
 
     def _dispatch_chat_post(self, path, payload):
         # 先挡背景请求：Codex 自己发的（记忆整理／环境建议／自动复核）
@@ -34276,7 +34318,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload, session_key=session_key, target_realm=req_realm,
                 allow_realm_fallback=wb_realm_fallback.allow_fallback(explicit_realm),
                 prebuilt_body=forwarded, defer_egress_success=True,
-                **key_open_kwargs(getattr(self, "key_entry", None)))
+                **_inference_kwargs(self, fp))
         except PinnedAccountError as exc:
             record_error(model, exc.status, exc.message[:200],
                          elapsed_ms=int((time.time() - t_start) * 1000),
