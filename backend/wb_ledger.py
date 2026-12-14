@@ -217,19 +217,37 @@ def runtime_files(accounts):
                     yield file
 
 
+def _parse_legacy_line(raw):
+    """Parse a legacy JSONL line, stripping leading NULs and skipping corrupt entries."""
+    clean = raw.lstrip(b"\x00")
+    if not clean.strip():
+        return None
+    try:
+        row = json.loads(clean)
+    except ValueError:
+        return None
+    if not isinstance(row, dict):
+        return None
+    return row, clean
+
+
 def _legacy_records(path, stamp):
     """Read the same physical records in the same order for preview and import."""
     import wb_usage_io as journal
     if stamp[2]:
         with gzip.open(journal.pruned_path(path), "rb") as archived:
             for raw in archived:
-                if raw.strip():
-                    yield True, json.loads(raw), raw
+                parsed = _parse_legacy_line(raw)
+                if parsed is not None:
+                    row, clean = parsed
+                    yield True, row, clean
     if stamp[0][0]:
         with journal.open_log(path) as src:
             for raw in src:
-                if raw.strip():
-                    yield False, json.loads(raw), raw if raw.endswith(b"\n") else raw + b"\n"
+                parsed = _parse_legacy_line(raw)
+                if parsed is not None:
+                    row, clean = parsed
+                    yield False, row, clean if clean.endswith(b"\n") else clean + b"\n"
 
 
 def _upgrade_sqlite(file):
