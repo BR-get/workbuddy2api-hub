@@ -1,5 +1,10 @@
 # WorkBuddy2API-Hub 混合内核 IPC 契约规范（v1.0）
 
+> **M1 实现范围**　已实现 hello、ready、status、drain 和无业务副作用的 delegate 决策。下文的原生路由、租约、重试、结算结构属于 M2/M3 设计，当前版本不能声明原生加速。公开端口仅由 Go 监听，业务处理仍由 Python 完成。
+>
+> 所有控制请求必须同时包含 X-WB-Internal-Token 和 X-WB-Internal-Epoch；POST 正文还必须含匹配的 epoch。普通转发每次校验本次启动专属的 Token，并从 Go 提供的单一 X-WB-Client-IP 恢复客户端地址，继续原来的用户鉴权。向普通客户端隐藏控制端点和传输凭据。Go 会剥离外部转发头，放在其他反向代理之后时只能看到直接对端 IP，需要保留真实来源地址的部署暂时使用 Python。
+
+
 - **协议版本**：`protocol_major = 1`, `protocol_minor = 0`
 - **传输层**：仅限本机回环（Python supervisor 监听 `127.0.0.1:<ephemeral_port>`），所有内部控制与管理回程均经 `X-WB-Internal-Token`（每启动生成 256-bit 随机密钥，`hmac.compare_digest` 校验）与当前进程 `epoch` 双向隔离。
 - **公共入口隔离**：Go 公共入口对任何 `/_internal/*` 请求直接返回 `404`；转发普通/兼容请求至 Python 时剥除外部伪造的 `X-WB-Internal-*` / `X-WB-Client-IP` / `X-Forwarded-For` / `X-Real-IP`，由 Go 写入真实对端 IP 到 `X-WB-Client-IP`。

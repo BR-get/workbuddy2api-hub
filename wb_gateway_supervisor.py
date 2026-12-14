@@ -4,21 +4,23 @@
 Python remains the sole launcher, PID-1/process supervisor, management plane,
 and ledger authority. The default engine is 'python', which never imports or
 launches wb-gateway. Only when --gateway-engine=go, WB_GATEWAY_ENGINE=go, or
-settings.gateway_engine='go' is set (and SQLite primary storage is active) does
+settings.gateway_engine='go' is set does
 serve_hybrid() start an internal loopback Handler and supervise wb-gateway on
 the public host:port.
 """
+from contextlib import ExitStack
 import json
+import math
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 
 import wb_ledger
 import wb_settings
@@ -99,6 +101,21 @@ def _preflight_public_port(host, port):
         probe.bind((host, int(port)))
 
 
+def _close_storage(proxy):
+    try:
+        if proxy.USAGE_BOARD is not None:
+            proxy.USAGE_BOARD.close()
+    finally:
+        proxy.USAGE_BOARD = None
+        with proxy._USAGE_DB_LOCK:
+            proxy._USAGE_UPGRADE_BYTES = 0
+            try:
+                if proxy.USAGE_DB is not None:
+                    proxy.USAGE_DB.close()
+            finally:
+                proxy.USAGE_DB = wb_ledger.CURRENT = None
+
+
 class HybridSupervisor(object):
     """Lifecycle controller managing internal Python server + Go child."""
 
@@ -113,70 +130,118 @@ class HybridSupervisor(object):
         self.control = None
         self.proc = None
         self._stop_event = threading.Event()
-        self._drain_started = False
-        self._drain_lock = threading.Lock()
-
-    def _call_go_drain(self, timeout_sec):
-        admin_url = self.control.go_admin_url if self.control else ""
-        if not admin_url:
-            return
-        req = urllib.request.Request(
-            admin_url.rstrip("/") + "/drain",
-            data=json.dumps({
-                "epoch": self.epoch,
-                "timeout_ms": int(max(1.0, timeout_sec) * 1000),
-            }).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "X-WB-Internal-Token": self.ipc_token,
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=max(2.0, timeout_sec + 1.0)) as resp:
-                resp.read()
-        except Exception:
-            pass
+        self._finished = threading.Event()
+        self._owner = None
+        self._drain_timeout = DEFAULT_DRAIN_TIMEOUT
+        self._signalled = False
+        self._stop_lock = threading.Lock()
 
     def shutdown(self, timeout_sec=DEFAULT_DRAIN_TIMEOUT):
-        with self._drain_lock:
-            if self._drain_started:
-                return
-            self._drain_started = True
-        self._stop_event.set()
-        if self.control is not None:
-            self.control.begin_drain()
-        self._call_go_drain(min(timeout_sec, 10.0))
+        """The serve thread owns all resources, even during partial startup."""
+        with self._stop_lock:
+            if not self._stop_event.is_set():
+                self._drain_timeout = max(0.0, timeout_sec)
+                self._stop_event.set()
+            owner = self._owner
+        if owner is not None and owner is not threading.current_thread():
+            self._finished.wait()
+
+    def _signal_stop(self, signum, frame):
+        # Never acquire locks in a signal handler (it can interrupt Event.set).
+        self._signalled = True
+
+    def _stopping(self):
+        return self._signalled or self._stop_event.is_set()
+
+    def _stop_child(self):
         proc = self.proc
-        if proc is not None and proc.poll() is None:
+        if proc is None:
+            return
+        ready = self.control.ready_event.is_set()
+        timeout = self._drain_timeout if ready else min(2.0, self._drain_timeout)
+        deadline = time.monotonic() + timeout
+        if ready and proc.poll() is None:
             try:
-                if proc.stdin:
-                    proc.stdin.close()
+                self.control.drain_go(timeout)
             except Exception:
-                pass
-            deadline = time.monotonic() + timeout_sec
-            while proc.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if proc.poll() is None:
+                self.proxy.log("[WARN] gateway drain failed, closing child stdin", level="WARN")
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+                proc.wait(timeout=3.0)
+
+    def _clear_internal(self):
+        self.proxy._HYBRID_SUPERVISOR = None
+        self.proxy._HYBRID_CONTROL = None
+        self.proxy._HYBRID_IPC_TOKEN = ""
+
+    def _publish_test_status(self, path):
+        # Only the allowlisted snapshot is persisted, never raw admin JSON.
+        warned = False
+        while not self._stop_event.is_set():
+            sampled_ns = time.perf_counter_ns()
+            status = self.control.status()
+            status["sampled_ns"] = sampled_ns
+            # Test observers compare process generations without exporting the
+            # credential or the raw control epoch.
+            status["generation"] = self.proc.pid
+            if self._stop_event.is_set():
+                return
+            try:
+                tmp = tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False
+                )
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=5.0)
-                except Exception:
-                    try:
-                        proc.kill()
-                        proc.wait(timeout=3.0)
-                    except Exception:
-                        pass
-        if self.control is not None:
-            self.control.stop_watchdog()
-        srv = self.internal_server
-        if srv is not None:
-            try:
-                srv.shutdown()
-            except Exception:
-                pass
+                    with tmp:
+                        json.dump(status, tmp)
+                    os.replace(tmp.name, path)
+                except BaseException:
+                    os.unlink(tmp.name)
+                    raise
+            except OSError:
+                # Windows readers can briefly prevent replacement.
+                if not warned:
+                    self.proxy.log("[WARN] cannot publish gateway test status", level="WARN")
+                    warned = True
+            self._stop_event.wait(0.2)
 
     def serve(self):
+        with self._stop_lock:
+            self._owner = threading.current_thread()
+        try:
+            with ExitStack() as cleanup:
+                if self._owner is threading.main_thread():
+                    for sig in (signal.SIGTERM, signal.SIGINT):
+                        previous = signal.signal(sig, self._signal_stop)
+                        cleanup.callback(signal.signal, sig, previous)
+                cleanup.callback(_close_storage, self.proxy)
+                try:
+                    self._run(cleanup)
+                finally:
+                    self._stop_event.set()
+                    if self.control is not None:
+                        self.control.begin_drain()
+        except KeyboardInterrupt:
+            self.proxy.log("bye")
+        finally:
+            self._finished.set()
+
+    def _run(self, cleanup):
+        if self._stopping():
+            return
+        ready_timeout = float(os.environ.get("WB_GATEWAY_READY_TIMEOUT") or DEFAULT_READY_TIMEOUT)
+        if not math.isfinite(ready_timeout) or ready_timeout <= 0:
+            raise ValueError("invalid gateway ready timeout")
         proxy = self.proxy
         args = self.args
         _preflight_public_port(args.host, args.port)
@@ -185,12 +250,15 @@ class HybridSupervisor(object):
         self.control = wb_gateway_control.GatewayControl(
             proxy,
             epoch=self.epoch,
+            ipc_token=self.ipc_token,
             native_routes=self.native_routes,
             requested_engine="go",
         )
 
         # Start loopback-only internal HTTP server before spawning Go.
         self.internal_server = proxy.GatewayServer(("127.0.0.1", 0), proxy.Handler)
+        cleanup.callback(self._clear_internal)
+        cleanup.callback(self.internal_server.server_close)
         internal_port = int(self.internal_server.server_address[1])
         internal_url = f"http://127.0.0.1:{internal_port}"
 
@@ -204,10 +272,15 @@ class HybridSupervisor(object):
             daemon=True,
         )
         srv_thread.start()
+        cleanup.callback(srv_thread.join)
+        cleanup.callback(self.internal_server.shutdown)
 
         proxy.USAGE_BOARD = proxy._start_usage_board()
         proxy._start_usage_warmup()
-        self.control.start_watchdog()
+        if self._stopping():
+            return
+
+        host = f"[{args.host}]" if ":" in args.host else args.host
 
         bootstrap = {
             "protocol_major": PROTOCOL_MAJOR,
@@ -215,11 +288,12 @@ class HybridSupervisor(object):
             "epoch": self.epoch,
             "ipc_token": self.ipc_token,
             "internal_url": internal_url,
-            "listen_addr": f"{args.host}:{int(args.port)}",
+            "listen_addr": f"{host}:{int(args.port)}",
             "native_routes": self.native_routes,
             "drain_timeout_ms": int(DEFAULT_DRAIN_TIMEOUT * 1000),
-            "version": proxy.running_version(),
+            "version": wb_gateway_control.GATEWAY_VERSION,
         }
+        cleanup.callback(self._stop_child)
         try:
             self.proc = subprocess.Popen(
                 [self.binary_path],
@@ -229,65 +303,53 @@ class HybridSupervisor(object):
             )
             self.proc.stdin.write((json.dumps(bootstrap) + "\n").encode("utf-8"))
             self.proc.stdin.flush()
-        except Exception as exc:
-            proxy.log(f"[ERROR] failed to launch wb-gateway ({self.binary_path}): {exc}", level="ERROR")
-            self.shutdown(timeout_sec=2.0)
-            raise SystemExit(1)
+        except Exception:
+            proxy.log("[ERROR] failed to launch wb-gateway", level="ERROR")
+            raise SystemExit(1) from None
 
-        ready_timeout = float(os.environ.get("WB_GATEWAY_READY_TIMEOUT", str(DEFAULT_READY_TIMEOUT)) or DEFAULT_READY_TIMEOUT)
-        deadline = time.monotonic() + ready_timeout
-        while time.monotonic() < deadline:
-            if self.control.ready_event.is_set():
-                break
-            if self.proc.poll() is not None:
-                proxy.log(
-                    f"[ERROR] wb-gateway exited before ready (code={self.proc.returncode}); check config/port",
-                    level="ERROR",
-                )
-                self.shutdown(timeout_sec=2.0)
+        deadline = time.perf_counter() + ready_timeout
+        while not self._stopping():
+            if self.proc.poll() is not None or not srv_thread.is_alive():
+                proxy.log("[ERROR] gateway exited before ready", level="ERROR")
                 raise SystemExit(1)
-            time.sleep(0.02)
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                proxy.log("[ERROR] gateway ready handshake timed out", level="ERROR")
+                raise SystemExit(1)
+            if self.control.ready_event.wait(min(0.02, remaining)):
+                break
+        else:
+            return
 
-        if not self.control.ready_event.is_set():
-            proxy.log(f"[ERROR] wb-gateway ready handshake timed out after {ready_timeout:.1f}s", level="ERROR")
-            self.shutdown(timeout_sec=2.0)
+        if self._stopping():
+            return
+        if self.proc.poll() is not None or not srv_thread.is_alive():
+            proxy.log("[ERROR] gateway exited during ready", level="ERROR")
             raise SystemExit(1)
+        status_file = os.environ.get("WB_GATEWAY_TEST_STATUS_FILE")
+        if status_file:
+            publisher = threading.Thread(
+                target=self._publish_test_status, args=(os.path.abspath(status_file),),
+                name="hybrid-test-status", daemon=True,
+            )
+            publisher.start()
+            cleanup.callback(publisher.join, 2.0)
 
         if proxy.auth_required():
             _panel_keys = [k for k in proxy.configured_keys() if k.get("enabled")]
             _key_state = ("on (%d key(s) from the panel)" % len(_panel_keys)) if _panel_keys else "on (--api-key)"
         else:
             _key_state = "off"
-        proxy.log(f"listening  : http://{args.host}:{args.port}/v1  (engine: go, native={self.native_routes or ['passthrough']}, api key: {_key_state})")
+        if self.native_routes:
+            proxy.log("[WARN] this gateway supports passthrough only; requested native routes are inactive", level="WARN")
+        proxy.log(f"listening  : http://{args.host}:{args.port}/v1  (engine: go, mode: passthrough, api key: {_key_state})")
         proxy.log(f"dashboard  : http://{args.host}:{args.port}/")
 
-        try:
-            while not self._stop_event.is_set():
-                rc = self.proc.poll()
-                if rc is not None:
-                    if not self._drain_started:
-                        proxy.log(f"[ERROR] wb-gateway exited unexpectedly (code={rc})", level="ERROR")
-                    break
-                self._stop_event.wait(0.25)
-        except KeyboardInterrupt:
-            proxy.log("bye")
-        finally:
-            self.shutdown()
-            if proxy.USAGE_BOARD is not None:
-                proxy.USAGE_BOARD.close()
-                proxy.USAGE_BOARD = None
-            with proxy._USAGE_DB_LOCK:
-                proxy._USAGE_UPGRADE_BYTES = 0
-                if proxy.USAGE_DB is not None:
-                    proxy.USAGE_DB.close()
-                    proxy.USAGE_DB = wb_ledger.CURRENT = None
-            try:
-                self.internal_server.server_close()
-            except Exception:
-                pass
-            proxy._HYBRID_SUPERVISOR = None
-            proxy._HYBRID_CONTROL = None
-            proxy._HYBRID_IPC_TOKEN = ""
+        while not self._stopping():
+            if self.proc.poll() is not None or not srv_thread.is_alive():
+                proxy.log("[ERROR] gateway exited unexpectedly", level="ERROR")
+                raise SystemExit(1)
+            self._stop_event.wait(0.1)
 
 
 def serve_hybrid(args, proxy_mod):
@@ -309,6 +371,7 @@ def serve_hybrid(args, proxy_mod):
         if fallback_py:
             proxy_mod.log(f"[WARN] {msg}; falling back to Python engine", level="WARN")
             return proxy_mod._serve_forever_python(args)
+        _close_storage(proxy_mod)
         print(f"\n  [ERROR] {msg}\n  Fix: build wb-gateway or set --gateway-engine python / WB_GATEWAY_ENGINE=python\n")
         raise SystemExit(1)
 

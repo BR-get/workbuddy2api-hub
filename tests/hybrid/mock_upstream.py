@@ -47,6 +47,9 @@ class UpstreamCallRecord:
     reasoning_tokens: int = 0
     cached_tokens: int = 0
     total_tokens: int = 0
+    credit: float = 0.0
+    msgs_sha: str = ""
+    without_system_sha: str = ""
 
 
 def _parse_mode(body: Dict[str, Any], headers: Dict[str, str]) -> Tuple[str, Dict[str, str]]:
@@ -84,6 +87,11 @@ def _parse_mode(body: Dict[str, Any], headers: Dict[str, str]) -> Tuple[str, Dic
     return mode, params
 
 
+def _fingerprint(messages):
+    encoded = json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:12]
+
+
 def _deterministic_usage(seed: int, seq: int, model: str, body: Dict[str, Any],
                          out_text: str, reason_text: str = "") -> Dict[str, Any]:
     h = hashlib.sha256(f"{seed}:{model}:{json.dumps(body.get('messages') or [], sort_keys=True, ensure_ascii=False)}".encode("utf-8")).digest()
@@ -93,6 +101,7 @@ def _deterministic_usage(seed: int, seq: int, model: str, body: Dict[str, Any],
     completion_tokens = max(4, len(out_text) // 4 + len(reason_text) // 4)
     reasoning_tokens = max(0, len(reason_text) // 4)
     return {
+        "credit": (prompt_tokens + 2 * completion_tokens) / 10000,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
@@ -147,6 +156,9 @@ class MockUpstreamState:
                     "path": c.path,
                     "model": c.model,
                     "account": c.account,
+                    "msgs_sha": c.msgs_sha,
+                    "without_system_sha": c.without_system_sha,
+                    "credit": c.credit,
                     "mode": c.mode,
                     "request_key": c.request_key,
                     "status": c.status,
@@ -209,6 +221,13 @@ class MockUpstreamServer:
 
     def _run_loop(self):
         loop = asyncio.new_event_loop()
+        # CPython asyncio on Windows before 3.13 may coalesce timers up to
+        # 15.625ms early. With concurrent I/O, a scheduled 5ms frame can then
+        # be emitted immediately. Only tune this isolated mock loop, never
+        # the gateway, process-wide timer resolution or client event loop.
+        if time.get_clock_info("monotonic").resolution > 0.001:
+            loop.time = time.perf_counter
+            loop._clock_resolution = time.get_clock_info("perf_counter").resolution
         asyncio.set_event_loop(loop)
         self._loop = loop
         try:
@@ -338,7 +357,10 @@ class MockUpstreamServer:
                 account = headers.get("x-user-id", "mock-acct")
                 req_key = headers.get("x-conversation-request-id") or headers.get("x-mock-key") or f"{mode}:{model}:{account}"
                 seq = self.state.next_seq()
-                started = time.monotonic()
+                started = time.perf_counter()
+                messages = body.get("messages") or []
+                # Responses and Messages record the converted chat before system injection.
+                stripped = messages[1:] if messages and messages[0].get("role") == "system" else messages
                 rec = UpstreamCallRecord(
                     seq=seq,
                     path=path_clean,
@@ -346,6 +368,8 @@ class MockUpstreamServer:
                     account=account,
                     mode=mode,
                     request_key=req_key,
+                    msgs_sha=_fingerprint(messages),
+                    without_system_sha=_fingerprint(stripped),
                     status=200,
                     started_at=started,
                 )
@@ -354,7 +378,7 @@ class MockUpstreamServer:
                     await self._dispatch_chat(reader, writer, body, headers, mode, params, rec)
                 finally:
                     if rec.finished_at == 0.0:
-                        rec.finished_at = time.monotonic()
+                        rec.finished_at = time.perf_counter()
                     self.state.record_call(rec)
                 break
         except (ConnectionError, OSError, asyncio.IncompleteReadError):
@@ -438,7 +462,7 @@ class MockUpstreamServer:
             try:
                 await asyncio.wait_for(disconnected.wait(), timeout=float(params.get("max_s", "30.0")))
                 rec.cancelled = True
-                rec.cancelled_at = time.monotonic()
+                rec.cancelled_at = time.perf_counter()
             except asyncio.TimeoutError:
                 pass
             finally:
@@ -490,7 +514,7 @@ class MockUpstreamServer:
                     try:
                         await asyncio.wait_for(disconnected.wait(), timeout=hb_ms / 1000.0)
                         rec.cancelled = True
-                        rec.cancelled_at = time.monotonic()
+                        rec.cancelled_at = time.perf_counter()
                         return
                     except asyncio.TimeoutError:
                         elapsed += hb_ms
@@ -514,7 +538,7 @@ class MockUpstreamServer:
                 "id": f"up-{rec.seq}", "object": "chat.completion.chunk", "model": model,
                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": txt1 + txt2}}],
             }, crlf=True)
-            mid = len(raw_utf8) // 2
+            mid = raw_utf8.index(txt1.encode("utf-8")) + 1
             writer.write(raw_utf8[:mid])
             await writer.drain()
             writer.write(raw_utf8[mid:])
@@ -535,6 +559,7 @@ class MockUpstreamServer:
                 await writer.drain()
 
             usage = _deterministic_usage(self.state.seed, rec.seq, model, body, txt1 + txt2 + '{"city":"上海"}{"tz":"Asia/Shanghai"}')
+            rec.credit = usage["credit"]
             rec.prompt_tokens = usage["prompt_tokens"]
             rec.completion_tokens = usage["completion_tokens"]
             rec.reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"]
@@ -629,6 +654,7 @@ class MockUpstreamServer:
         }
         if usage is not None:
             fin["usage"] = usage
+            rec.credit = usage["credit"]
             rec.prompt_tokens = int(usage.get("prompt_tokens") or 0)
             rec.completion_tokens = int(usage.get("completion_tokens") or 0)
             rec.reasoning_tokens = int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)

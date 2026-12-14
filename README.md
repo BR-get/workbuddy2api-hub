@@ -306,6 +306,10 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ## 七、版本更新记录 (Changelog)
 
+### Unreleased
+
+- 开发分支增加可选的 Go 入口，默认仍使用 Python。M1 只做转发和进程管理，账号调度、上游请求与 SQLite 写入仍由 Python 负责。编译方式、限制和测试结果见 [混合内核验证报告](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.6.1-go/docs/hybrid/Report-M0-M1.md)。
+
 本版更新与完整历史版本请查阅 **[docs/CHANGELOG.md](docs/CHANGELOG.md)**。
 
 ---

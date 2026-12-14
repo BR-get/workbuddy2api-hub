@@ -95,6 +95,7 @@ def build_synthetic_env(
         "scheduler_enabled": False,
         "daily_activity": False,
         "update_check_enabled": False,
+        "credits_refresh_hours": 0,
         "pricing_enabled": False,
         "gateway_engine": gateway_engine,
         "gateway_native_routes": list(native_routes or []),
@@ -114,7 +115,14 @@ def build_synthetic_env(
     import wb_ledger
     wb_ledger.convert(usage_dir, accounts=acc_dir)
 
-    env = os.environ.copy()
+    # Keep host toolchain settings, never inherit gateway credentials, real
+    # upstream overrides, external proxies or production storage locations.
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("WB_", "WORKBUDDY_"))
+           and k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PYTHONPATH")}
+    env.update(NO_PROXY="127.0.0.1,localhost", WB_PROXY_CATALOG_REMOTE="off",
+               WB_MEDIA_DIR=os.path.join(base_dir, "media"),
+               WB_SUBBRIDGE_DATA_DIR=os.path.join(base_dir, "bridge"))
     env["WB_CN_CHAT_UPSTREAM"] = upstream_url
     env["WB_USAGE_WARMUP"] = "0"
     env["WB_MAX_CONCURRENT_CHAT"] = str(env.get("WB_MAX_CONCURRENT_CHAT", "128"))
@@ -150,13 +158,37 @@ class GatewayProcess:
         self.api_key = api_key
         self.extra_args = list(extra_args or [])
         self.log_path = log_path
-        self.repo_dir = repo_dir
+        if not repo_dir or not os.path.isfile(os.path.join(repo_dir, "wb_proxy.py")):
+            raise ValueError("a valid gateway checkout is required (use --baseline-dir for baseline)")
+        self.repo_dir = os.path.abspath(repo_dir)
+        self.status_path = os.path.join(usage_dir, "hybrid-test-status.json")
+        if env.get("WB_GATEWAY_ENGINE") == "go":
+            self.env["WB_GATEWAY_TEST_STATUS_FILE"] = self.status_path
         self.proc: Optional[subprocess.Popen] = None
         self._log_fh = None
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     @property
     def base_url(self) -> str:
         return f"http://{self.host}:{self.port}"
+
+    def hybrid_status(self, timeout=3.0):
+        """Require a fresh supervisor snapshot, not just the requested mode."""
+        if self.env.get("WB_GATEWAY_ENGINE") != "go":
+            return {"active_engine": "python", "hits": {}}
+        start = time.perf_counter_ns()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with open(self.status_path, encoding="utf8") as f:
+                    status = json.load(f)
+                if (status.get("active_engine") == "go" and status.get("sampled_ns", 0) >= start
+                        and status.get("generation")):
+                    return status
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.05)
+        raise RuntimeError("no fresh Go runtime status, cannot prove the selected path")
 
     def start(self, timeout: float = 20.0):
         cmd = [
@@ -192,7 +224,7 @@ class GatewayProcess:
                 raise RuntimeError(f"gateway exited early with code {self.proc.returncode}")
             try:
                 req = urllib.request.Request(self.base_url + "/health", method="GET")
-                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                with self._opener.open(req, timeout=1.5) as resp:
                     if resp.status == 200:
                         return json.loads(resp.read().decode("utf-8"))
             except Exception as exc:
@@ -215,7 +247,7 @@ class GatewayProcess:
                             headers={"Content-Type": "application/json", "X-Panel-Token": token},
                             method="POST",
                         )
-                        urllib.request.urlopen(req, timeout=3.0).read()
+                        self._opener.open(req, timeout=3.0).read()
                 except Exception:
                     pass
                 deadline = time.monotonic() + min(timeout, 5.0)
@@ -243,11 +275,15 @@ class GatewayProcess:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
+        with self._opener.open(req, timeout=2.0) as resp:
             return json.loads(resp.read().decode("utf-8")).get("token", "")
 
     def __enter__(self):
-        self.start()
+        try:
+            self.start()
+        except BaseException:
+            self.stop()
+            raise
         return self
 
     def __exit__(self, *_exc):
@@ -289,6 +325,15 @@ if os.name == "nt":
 
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    _k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    for _fn in (_k32.Process32FirstW, _k32.Process32NextW, _k32.CloseHandle,
+                _psapi.GetProcessMemoryInfo, _k32.GetProcessTimes, _k32.GetProcessHandleCount):
+        _fn.argtypes = [wintypes.HANDLE] + {
+            "Process32FirstW": [ctypes.c_void_p], "Process32NextW": [ctypes.c_void_p],
+            "CloseHandle": [], "GetProcessMemoryInfo": [ctypes.c_void_p, wintypes.DWORD],
+            "GetProcessTimes": [ctypes.c_void_p] * 4, "GetProcessHandleCount": [ctypes.c_void_p]
+        }[_fn.__name__]
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _PROCESS_VM_READ = 0x0010
     _TH32CS_SNAPPROCESS = 0x00000002
@@ -356,7 +401,16 @@ if os.name == "nt":
 else:
     def sample_process_tree(root_pid: int) -> Dict[str, Any]:
         # POSIX /proc fallback
+        if not os.path.isdir("/proc/self/task"):
+            raise RuntimeError("Install psutil for full process-tree telemetry on this platform")
         pids = [root_pid]
+        for parent in pids:
+            try:
+                for tid in os.listdir(f"/proc/{parent}/task"):
+                    with open(f"/proc/{parent}/task/{tid}/children") as fh:
+                        pids.extend(int(c) for c in fh.read().split() if int(c) not in pids)
+            except OSError:
+                continue
         rss_bytes = 0
         cpu_seconds = 0.0
         for pid in pids:
@@ -372,3 +426,29 @@ else:
             except Exception:
                 pass
         return {"pids": pids, "proc_count": len(pids), "rss_bytes": rss_bytes, "cpu_seconds": cpu_seconds, "handles": 0}
+
+# Optional in development only. Include all child processes on macOS too.
+try:
+    import psutil
+except ImportError:
+    pass
+else:
+    def sample_process_tree(root_pid: int) -> Dict[str, Any]:
+        root = psutil.Process(root_pid)
+        data = dict(pids=[], rss_bytes=0, cpu_seconds=0.0, handles=0, threads=0)
+        for proc in [root] + root.children(recursive=True):
+            try:
+                with proc.oneshot():
+                    rss = proc.memory_info().rss
+                    cpu = proc.cpu_times()
+                    handles = proc.num_handles() if os.name == "nt" else proc.num_fds()
+                    threads = proc.num_threads()
+            except psutil.NoSuchProcess:
+                continue
+            data["pids"].append(proc.pid)
+            data["rss_bytes"] += rss
+            data["cpu_seconds"] += cpu.user + cpu.system
+            data["handles"] += handles
+            data["threads"] += threads
+        data["proc_count"] = len(data["pids"])
+        return data

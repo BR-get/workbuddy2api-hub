@@ -1,20 +1,60 @@
 # -*- coding: utf-8 -*-
-"""Python control-plane RPC handler for Go data-plane (M1 ready, M2/M3 expanded)."""
+"""Authenticated control RPC and direct, loopback-only Go admin client."""
+import hmac
+import http.client
 import json
+import re
 import threading
-import time
 
 
+GATEWAY_VERSION = "2.6.1-go"
 PROTOCOL_MAJOR = 1
 PROTOCOL_MINOR = 0
+_BUCKETS = ("delegate", "native", "rejected")
+_ROUTES = ("chat", "responses", "messages", "other")
+_ADMIN = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})")
 
 
-class GatewayControl(object):
+def _admin_port(url):
+    match = _ADMIN.fullmatch(url) if isinstance(url, str) else None
+    if not match or int(match[1]) > 65535:
+        raise ValueError("invalid gateway admin URL")
+    return int(match[1])
+
+
+def _header_matches(headers, name, expected):
+    values = headers.get_all(name, []) if hasattr(headers, "get_all") else [headers.get(name)]
+    return (bool(expected) and len(values) == 1 and isinstance(values[0], str)
+            and values[0].isascii() and hmac.compare_digest(values[0], expected))
+
+
+def _count(value):
+    if type(value) is not int or not 0 <= value < 2**64:
+        raise ValueError("invalid gateway counter")
+    return value
+
+
+def _hits(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("missing gateway hits")
+    result = {}
+    for bucket in _BUCKETS:
+        counts = raw.get(bucket)
+        if not isinstance(counts, dict):
+            raise ValueError("invalid gateway hits")
+        result[bucket] = {route: _count(counts.get(route)) for route in _ROUTES}
+    return result
+
+
+class GatewayControl:
     """Single-authority control plane for the hybrid Go/Python gateway."""
 
-    def __init__(self, proxy_mod, epoch, native_routes=None, requested_engine="go"):
+    def __init__(self, proxy_mod, epoch, native_routes=None, requested_engine="go", ipc_token=None):
+        if not isinstance(epoch, str) or not epoch or not epoch.isascii():
+            raise ValueError("missing gateway epoch")
         self.proxy = proxy_mod
-        self.epoch = str(epoch)
+        self.epoch = epoch
+        self._token = ipc_token or getattr(proxy_mod, "_HYBRID_IPC_TOKEN", "")
         self.native_routes = list(native_routes or [])
         self.requested_engine = requested_engine
         self.go_version = ""
@@ -22,81 +62,131 @@ class GatewayControl(object):
         self.capabilities = []
         self.draining = False
         self.ready_event = threading.Event()
-        self._lock = threading.RLock()
-        self.hits = {
-            "native": {},
-            "delegate": {},
-            "reject": {},
-        }
-
-    def start_watchdog(self):
-        pass
-
-    def stop_watchdog(self):
-        pass
+        self._lock = threading.Lock()
 
     def begin_drain(self):
         with self._lock:
             self.draining = True
 
-    def record_route_hit(self, bucket, route):
+    def _admin(self, path, timeout, payload=None):
+        if not self._token or not self.ready_event.is_set():
+            raise ValueError("gateway unavailable")
+        # HTTPConnection never uses environment proxies or follows redirects.
+        conn = http.client.HTTPConnection("127.0.0.1", _admin_port(self.go_admin_url), timeout=timeout)
+        headers = {"X-WB-Internal-Token": self._token, "X-WB-Internal-Epoch": self.epoch}
+        try:
+            if payload is None:
+                conn.request("GET", path, headers=headers)
+            else:
+                headers["Content-Type"] = "application/json"
+                conn.request("POST", path, json.dumps(payload).encode(), headers)
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError("gateway admin request failed")
+                body = response.read(65537)
+                if len(body) > 65536:
+                    raise ValueError("gateway admin response too large")
+                data = json.loads(body)
+                if (not isinstance(data, dict) or data.get("ok") is not True
+                        or (payload is None and data.get("epoch") != self.epoch)):
+                    raise ValueError("invalid gateway admin response")
+                return data
+        finally:
+            conn.close()
+
+    def drain_go(self, timeout):
+        self._admin("/drain", timeout + 1, {
+            "epoch": self.epoch, "timeout_ms": max(1, int(timeout * 1000)),
+        })
+
+    def status(self):
+        # Never hold the state lock over an admin round trip or a client write.
         with self._lock:
-            m = self.hits.setdefault(bucket, {})
-            m[route] = m.get(route, 0) + 1
+            ready = self.ready_event.is_set()
+            result = {
+                "ok": False, "active_engine": "unavailable" if ready else "starting",
+                "requested_engine": self.requested_engine, "go_version": self.go_version,
+                "native_routes": [], "requested_native_routes": list(self.native_routes), "draining": self.draining,
+                "pending_settlements": None, "hits": None,
+            }
+        if ready:
+            try:
+                data = self._admin("/status", 1.0)
+                hits = _hits(data.get("hits"))
+                pending = _count(data.get("pending_settlements"))
+                if data.get("version", self.go_version) != self.go_version:
+                    raise ValueError("gateway version mismatch")
+                metrics = {k: _count(data[k]) for k in ("inflight", "in_flight", "queued") if k in data}
+                if data.get("mode") == "passthrough":
+                    metrics["mode"] = "passthrough"
+                if type(data.get("draining", False)) is not bool or data.get("active_engine") != "go":
+                    raise ValueError("invalid gateway status")
+            except (OSError, http.client.HTTPException, ValueError, RecursionError):
+                return result
+            with self._lock:
+                result.update(ok=True, active_engine="go", hits=hits, pending_settlements=pending,
+                              draining=self.draining or data.get("draining", False), **metrics)
+        return result
+
+    def _ready(self, payload, handler):
+        major = payload.get("protocol_major")
+        minor = payload.get("protocol_minor", 0)
+        version = payload.get("version")
+        capabilities = payload.get("capabilities", [])
+        if (type(major) is not int or major != PROTOCOL_MAJOR or type(minor) is not int
+                or minor < 0 or version != GATEWAY_VERSION):
+            return handler._error(409, "incompatible gateway version", "conflict")
+        if (not isinstance(capabilities, list) or len(capabilities) > 64
+                or any(not isinstance(item, str) or len(item) > 128 for item in capabilities)):
+            return handler._error(400, "invalid capabilities", "invalid_request_error")
+        try:
+            _admin_port(payload.get("admin_url"))
+        except ValueError:
+            return handler._error(400, "invalid admin URL", "invalid_request_error")
+        with self._lock:
+            accepted = not self.draining and not self.ready_event.is_set()
+            if accepted:
+                self.go_version = version
+                self.go_admin_url = payload["admin_url"]
+                self.capabilities = list(capabilities)
+                self.ready_event.set()
+        if not accepted:
+            return handler._error(409, "ready refused", "conflict")
+        return handler._json(200, {"ok": True, "epoch": self.epoch})
 
     def handle(self, method, path, handler):
+        headers = getattr(handler, "headers", {})
+        if (not _header_matches(headers, "X-WB-Internal-Token", self._token)
+                or headers.get("X-WB-Client-IP") is not None):
+            return handler._error(403, "forbidden", "invalid_request_error")
+        if not _header_matches(headers, "X-WB-Internal-Epoch", self.epoch):
+            return handler._error(409, "epoch mismatch", "conflict")
+
         if path == "/_internal/gateway/hello" and method == "GET":
             return handler._json(200, {
-                "ok": True,
-                "protocol_major": PROTOCOL_MAJOR,
-                "protocol_minor": PROTOCOL_MINOR,
-                "epoch": self.epoch,
-                "native_routes": self.native_routes,
-                "version": self.proxy.running_version(),
+                "ok": True, "protocol_major": PROTOCOL_MAJOR, "protocol_minor": PROTOCOL_MINOR,
+                "epoch": self.epoch, "native_routes": self.native_routes, "version": GATEWAY_VERSION,
             })
-
         if path == "/_internal/gateway/status" and method == "GET":
-            with self._lock:
-                return handler._json(200, {
-                    "ok": True,
-                    "epoch": self.epoch,
-                    "requested_engine": self.requested_engine,
-                    "active_engine": "go" if self.ready_event.is_set() else "starting",
-                    "go_version": self.go_version,
-                    "native_routes": list(self.native_routes),
-                    "draining": self.draining,
-                    "pending_settlements": 0,
-                    "hits": {k: dict(v) for k, v in self.hits.items()},
-                })
-
+            status = self.status()
+            return handler._json(200 if status["ok"] else 503, dict(status, epoch=self.epoch))
         if method != "POST":
             return handler._error(404, "not found", "invalid_request_error")
 
         payload = handler._payload_or_error()
         if payload is None:
             return
-
-        if payload.get("epoch") and str(payload.get("epoch")) != self.epoch:
+        if not isinstance(payload, dict) or payload.get("epoch") != self.epoch:
             return handler._error(409, "epoch mismatch", "conflict")
-
         if path == "/_internal/gateway/ready":
-            if int(payload.get("protocol_major") or 0) != PROTOCOL_MAJOR:
-                return handler._error(409, "unsupported protocol_major", "conflict")
-            with self._lock:
-                self.go_version = str(payload.get("version") or "")
-                self.go_admin_url = str(payload.get("admin_url") or "")
-                self.capabilities = list(payload.get("capabilities") or [])
-                self.ready_event.set()
-            return handler._json(200, {"ok": True, "epoch": self.epoch})
-
+            return self._ready(payload, handler)
         if path == "/_internal/gateway/prepare":
-            # M1 passthrough default: delegate unless M2/M3 native handler enabled
-            route = str(payload.get("route") or "")
-            self.record_route_hit("delegate", route)
+            with self._lock:
+                available = self.ready_event.is_set() and not self.draining
+            if not available:
+                return handler._error(503, "gateway unavailable", "server_error")
             return handler._json(200, {"decision": "delegate", "reason": "m1_passthrough"})
-
         if path == "/_internal/gateway/drain":
             self.begin_drain()
             return handler._json(200, {"ok": True, "draining": True, "pending": 0})
-
         return handler._error(404, "unknown internal control endpoint", "invalid_request_error")

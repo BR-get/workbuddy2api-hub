@@ -3,6 +3,7 @@
   "cases": [
     {
       "id": "chat_nonstream_short",
+      "expect_calls": 1,
       "route": "/v1/chat/completions",
       "method": "POST",
       "expect_route_kind": "native_chat",
@@ -16,6 +17,7 @@
     },
     {
       "id": "chat_stream_short",
+      "expect_calls": 1,
       "route": "/v1/chat/completions",
       "method": "POST",
       "expect_route_kind": "native_chat",
@@ -29,6 +31,7 @@
     },
     {
       "id": "chat_stream_tools_utf8_crlf",
+      "expect_calls": 1,
       "route": "/v1/chat/completions",
       "method": "POST",
       "expect_route_kind": "native_chat",
@@ -37,11 +40,12 @@
       "body": {
         "model": "deepseek-v4.1-flash",
         "stream": true,
-        "messages": [{"role": "user", "content": "[mock:tools] check weather and time"}]
+        "messages": [{"role": "user", "content": "[mock:tools] check weather and time once"}]
       }
     },
     {
       "id": "chat_nonstream_tools_utf8_crlf",
+      "expect_calls": 1,
       "route": "/v1/chat/completions",
       "method": "POST",
       "expect_route_kind": "native_chat",
@@ -55,6 +59,7 @@
     },
     {
       "id": "responses_nonstream_text",
+      "expect_calls": 1,
       "route": "/v1/responses",
       "method": "POST",
       "expect_route_kind": "native_responses",
@@ -68,6 +73,7 @@
     },
     {
       "id": "responses_stream_reasoning_and_tools",
+      "expect_calls": 1,
       "route": "/v1/responses",
       "method": "POST",
       "expect_route_kind": "native_responses",
@@ -81,6 +87,7 @@
     },
     {
       "id": "responses_compact_delegate",
+      "expect_calls": 1,
       "route": "/v1/responses/compact",
       "method": "POST",
       "expect_route_kind": "delegate",
@@ -93,6 +100,7 @@
     },
     {
       "id": "messages_nonstream_reasoning",
+      "expect_calls": 1,
       "route": "/v1/messages",
       "method": "POST",
       "expect_route_kind": "native_messages",
@@ -107,6 +115,7 @@
     },
     {
       "id": "messages_stream_tools",
+      "expect_calls": 1,
       "route": "/v1/messages",
       "method": "POST",
       "expect_route_kind": "native_messages",
@@ -121,6 +130,7 @@
     },
     {
       "id": "messages_count_tokens_delegate",
+      "expect_calls": 0,
       "route": "/v1/messages/count_tokens",
       "method": "POST",
       "expect_route_kind": "delegate",
@@ -133,6 +143,7 @@
     },
     {
       "id": "auth_bad_key_reject",
+      "expect_calls": 0,
       "route": "/v1/chat/completions",
       "method": "POST",
       "expect_route_kind": "reject",
@@ -146,6 +157,7 @@
     },
     {
       "id": "unknown_route_404",
+      "expect_calls": 0,
       "route": "/_internal/gateway/hello",
       "method": "GET",
       "expect_route_kind": "reject",

@@ -12,7 +12,7 @@ Run with: python tests/hybrid/reconcile.py --input <dir> [--strict]
 import argparse
 from contextlib import closing
 import json
-import math
+from decimal import Decimal
 import os
 import shutil
 import sqlite3
@@ -37,7 +37,68 @@ TOKEN_FIELDS = (
 )
 
 
-def inspect_and_reconcile_ledger(
+def _strict_diffs(calls, rows):
+    """Join by a shared identity only. Never pair by row order, owner or charge."""
+    errors = []
+    if not calls:
+        return ["strict mode requires nonempty truth calls"]
+    # Python chat rows lack request_id. The matrix uses distinct prompts and
+    # independently hashes the messages at the mock boundary for these rows.
+    identity = "request_id" if any("request_id" in c for c in calls) else "msgs_sha"
+
+    def index(records, label, field):
+        result = {}
+        for i, item in enumerate(records):
+            value = item.get(field)
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f"{label}[{i}] missing {field}")
+            elif value in result:
+                errors.append(f"duplicate {label} {field}={value}")
+            else:
+                result[value] = item
+        return result
+
+    expected = index(calls, "truth", identity)
+    actual = index(rows, "ledger", identity)
+    if identity == "msgs_sha":
+        index(calls, "truth", "request_key")
+        if any("request_id" in row for row in rows):
+            index(rows, "ledger", "request_id")
+    for req in sorted(expected.keys() - actual.keys()):
+        errors.append(f"missing ledger event {req}")
+    for req in sorted(actual.keys() - expected.keys()):
+        errors.append(f"unexpected ledger event {req}")
+    for req in sorted(expected.keys() & actual.keys()):
+        call, row = expected[req], actual[req]
+        if (type(call.get("status")) is not int or call["status"] != 200
+                or call.get("cancelled", False) is not False):
+            errors.append(f"{req}: unsupported or incomplete truth outcome")
+        if (row.get("outcome", "completed") != "completed" or row.get("error")
+                or row.get("usage_missing") or row.get("status", 200) != 200):
+            errors.append(f"{req}: expected completed ledger event with usage")
+        for field in ("account", "model", "key", "realm"):
+            value = call.get(field)
+            if not isinstance(value, str) or not value.strip() or row.get(field) != value:
+                errors.append(f"{req}: missing or mismatched {field}")
+        for field in TOKEN_FIELDS:
+            a, b = call.get(field), row.get(field)
+            if type(a) is not int or type(b) is not int or a < 0 or a != b:
+                errors.append(f"{req}: {field} truth={a!r} ledger={b!r}")
+        a, b = call.get("credit"), row.get("credit")
+        if (any(type(v) not in (int, Decimal) or not Decimal(v).is_finite() or v < 0
+                for v in (a, b)) or a != b):
+            errors.append(f"{req}: credit truth={a} ledger={b}")
+    return errors
+
+
+def inspect_and_reconcile_ledger(ledger_path, truth_path=None, *, strict=False):
+    try:
+        return _inspect(os.fspath(ledger_path), truth_path, strict=strict)
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError, OverflowError, KeyError) as exc:
+        return {"ok": False, "ledger_path": str(ledger_path), "mismatches": [str(exc)], "error": str(exc)}
+
+
+def _inspect(
     ledger_path: str,
     truth_path: Optional[str] = None,
     *,
@@ -79,7 +140,7 @@ def inspect_and_reconcile_ledger(
             by_key: Dict[str, int] = {}
 
             for idx, raw_blob in cx.execute("SELECT id, raw FROM events ORDER BY id"):
-                row = json.loads(raw_blob.decode("utf-8"))
+                row = json.loads(raw_blob, parse_float=Decimal)
                 rows.append(row)
                 outcome = row.get("outcome") or ("failed" if row.get("error") else "completed")
                 by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
@@ -133,11 +194,19 @@ def inspect_and_reconcile_ledger(
 
     if truth_path and os.path.isfile(truth_path):
         with open(truth_path, "r", encoding="utf-8") as fh:
-            truth = json.load(fh)
-        calls = truth.get("calls") or []
+            truth = json.load(fh, parse_float=Decimal)
+        calls = truth.get("calls")
+        if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
+            raise ValueError("invalid truth calls")
+        if strict:
+            if "total_calls" in truth and (type(truth["total_calls"]) is not int
+                                           or truth["total_calls"] != len(calls)):
+                report["mismatches"].append("truth total_calls mismatch")
+            report["mismatches"].extend(_strict_diffs(calls, rows))
+            report["ok"] = not report["mismatches"]
         truth_ok_calls = [c for c in calls if int(c.get("status") or 0) == 200 and not c.get("cancelled")]
         expected_tokens = {k: sum(int(c.get(k) or 0) for c in truth_ok_calls) for k in TOKEN_FIELDS}
-        # Only compare completed + non-cancelled calls when strict or matching token sums
+        # Aggregates are diagnostic only.
         ledger_completed = [
             r for r in rows
             if (r.get("outcome") or ("failed" if r.get("error") else "completed")) == "completed"
@@ -150,20 +219,9 @@ def inspect_and_reconcile_ledger(
         ledger_tok = {k: sum(int(r.get(k) or 0) for r in ledger_completed) for k in TOKEN_FIELDS}
         report["ledger_completed_tokens"] = ledger_tok
 
-        if strict and len(truth_ok_calls) > 0:
-            for tf in TOKEN_FIELDS:
-                if ledger_tok[tf] < expected_tokens[tf]:
-                    report["ok"] = False
-                    report["mismatches"].append(
-                        f"token undercount on {tf}: ledger={ledger_tok[tf]} < truth={expected_tokens[tf]}"
-                    )
-                elif ledger_tok[tf] != expected_tokens[tf]:
-                    # Allow discrepancy ONLY if explained by client-aborted / fallback local estimation
-                    if not truth.get("allow_local_token_diff"):
-                        report["ok"] = False
-                        report["mismatches"].append(
-                            f"token mismatch on {tf}: ledger={ledger_tok[tf]} != truth={expected_tokens[tf]}"
-                        )
+    elif strict:
+        report["ok"] = False
+        report["mismatches"].append("strict mode requires truth.json")
 
     if strict and (intent_extra > 0 or unresolved_rows):
         report["ok"] = False
@@ -176,7 +234,8 @@ def inspect_and_reconcile_ledger(
 
 def _discover_targets(input_path: str) -> List[Tuple[str, Optional[str]]]:
     if os.path.isfile(input_path):
-        return [(input_path, None)]
+        sibling = os.path.join(os.path.dirname(input_path), "truth.json")
+        return [(input_path, sibling if os.path.isfile(sibling) else None)]
     targets: List[Tuple[str, Optional[str]]] = []
     for root, _dirs, files in os.walk(input_path):
         if "ledger.sqlite3" in files:
@@ -191,7 +250,7 @@ def _discover_targets(input_path: str) -> List[Tuple[str, Optional[str]]]:
 def main():
     ap = argparse.ArgumentParser(description="Validate & reconcile WorkBuddy hybrid SQLite ledgers")
     ap.add_argument("--input", required=True, help="Path to ledger.sqlite3 or matrix/bench artifact directory")
-    ap.add_argument("--strict", action="store_true", help="Fail on any token mismatch, dangling intent, or unresolved record")
+    ap.add_argument("--strict", action="store_true", help="Require one exact ledger event per successful truth request and no unresolved work")
     ap.add_argument("--json", action="store_true", help="Print JSON summary")
     args = ap.parse_args()
 

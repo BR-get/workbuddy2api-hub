@@ -1724,7 +1724,9 @@ def _is_verified_internal_request(headers):
     if not token or not headers:
         return False
     supplied = str(headers.get("X-WB-Internal-Token") or "").strip()
-    return bool(supplied) and hmac.compare_digest(supplied, token)
+    if hasattr(headers, "get_all") and len(headers.get_all("X-WB-Internal-Token", [])) != 1:
+        return False
+    return supplied.isascii() and hmac.compare_digest(supplied, token)
 
 
 def _hybrid_client_ip(headers, peer_ip):
@@ -24978,6 +24980,11 @@ BODYLESS_PANEL_POSTS = ("/console/toggle", "/shutdown", "/updates/check",
                         "/settings/rescue/reset",
                         "/settings/device-token/reload")
 
+class _NoSelfRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # 关掉 Nagle（对连接设 TCP_NODELAY）：响应头和响应体是两次独立 write，Nagle
@@ -25010,6 +25017,35 @@ class Handler(BaseHTTPRequestHandler):
     # bare "414 Request-URI Too Long" for anything longer. Raise it and reply in
     # the normal JSON error shape so an over-long URL is diagnosable.
     max_request_line = 1024 * 1024
+    def _public_address(self):
+        """External listener for callbacks and hints, never the private IPC port."""
+        sup = _HYBRID_SUPERVISOR
+        if sup is not None and self.server is sup.internal_server:
+            return sup.args.host, sup.args.port
+        return self.server.server_address[:2]
+
+    def _accept_hybrid_request(self):
+        # The same loopback connection may serve different public clients.
+        # Authenticate each message, then remove transport-only headers before
+        # any application handler can log, store or forward them.
+        if not _is_verified_internal_request(self.headers):
+            return False
+        if self.path.split("?", 1)[0].startswith("/_internal/"):
+            return not self.headers.get_all("X-WB-Client-IP")
+        ips = self.headers.get_all("X-WB-Client-IP", [])
+        if len(ips) != 1:
+            return False
+        try:
+            peer = str(ipaddress.ip_address(ips[0]))
+        except ValueError:
+            return False
+        self.client_address = (peer, 0)
+        for name in list(self.headers):
+            if name.lower().startswith("x-wb-internal-") or name.lower() in (
+                    "x-wb-client-ip", "x-real-ip", "x-forwarded-for", "forwarded"):
+                del self.headers[name]
+        return True
+
     def handle_one_request(self):
         # Reset per-request auth state. HTTP/1.1 keeps the connection alive, so
         # one Handler instance serves many requests; a request that authenticates
@@ -25057,6 +25093,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.parse_request():
             return
+        if _HYBRID_SUPERVISOR is not None and self.server is _HYBRID_SUPERVISOR.internal_server:
+            if not self._accept_hybrid_request():
+                self.close_connection = True
+                self.send_error(404)
+                return
         mname = 'do_' + self.command
         if not hasattr(self, mname):
             self.send_error(501, "Unsupported method (%r)" % self.command)
@@ -26434,13 +26475,20 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         url = "http://127.0.0.1:%d/v1/chat/completions" % port
         headers = {"Content-Type": "application/json"}
+        if _HYBRID_IPC_TOKEN:
+            headers["X-WB-Internal-Token"] = _HYBRID_IPC_TOKEN
+            headers["X-WB-Client-IP"] = self.client_address[0]
         auth = self.headers.get("Authorization")
         if auth:
             headers["Authorization"] = auth
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=600) as resp:
+            open_url = urllib.request.urlopen
+            if _HYBRID_IPC_TOKEN:
+                open_url = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({}), _NoSelfRedirect()).open
+            with open_url(req, timeout=600) as resp:
                 return json.loads(resp.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
             try:
@@ -26559,9 +26607,10 @@ class Handler(BaseHTTPRequestHandler):
             sup = _HYBRID_SUPERVISOR
             if sup is not None:
                 try:
-                    sup.shutdown(timeout_sec=10.0)
-                except Exception:
-                    pass
+                    sup.shutdown()
+                finally:
+                    flush_log_channel(0.5)
+                return
             try:
                 sys.stdout.flush()
             except Exception:
@@ -31042,7 +31091,7 @@ class Handler(BaseHTTPRequestHandler):
         """
         host, port = "", 0
         try:
-            host, port = self.server.server_address[:2]
+            host, port = Handler._public_address(self)
         except Exception:
             pass
         host = str(host or "").strip() or "127.0.0.1"
@@ -31578,7 +31627,7 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path == "/codearts/accounts/oauth/start":
                 try:
-                    port = int(self.server.server_address[1])
+                    port = int(Handler._public_address(self)[1])
                 except Exception:
                     port = 8788
                 return self._json(200, wb_codearts.oauth_start(cfg, port))
@@ -31745,7 +31794,7 @@ class Handler(BaseHTTPRequestHandler):
                     "invalid_request_error")
             if path == "/raccoon/accounts/oauth/start":
                 try:
-                    port = int(self.server.server_address[1])
+                    port = int(Handler._public_address(self)[1])
                 except Exception:
                     port = 8788
                 return self._json(200, wb_raccoon.oauth_start(cfg, port))
@@ -32228,11 +32277,11 @@ class Handler(BaseHTTPRequestHandler):
         if not status.get("latest_tag") or not status.get("release_url"):
             return self._json(409, {"ok": False, "msg": "请先点击立即检查更新"})
         try:
-            host = self.server.server_address[0]
+            host, public_port = Handler._public_address(self)
             lan = host not in ("127.0.0.1", "::1", "localhost")
             queued = wb_update_request.request_install(
                 status["latest_tag"], status["current_version"],
-                port=self.server.server_port, lan=lan,
+                port=public_port, lan=lan,
                 repo=wb_updates.configured_repository())
         except wb_update_request.UpdateRequestError as exc:
             return self._json(409, {"ok": False, "msg": str(exc)})
@@ -32249,11 +32298,11 @@ class Handler(BaseHTTPRequestHandler):
         if not version:
             return self._json(409, {"ok": False, "msg": "请选择要回退的版本"})
         try:
-            host = self.server.server_address[0]
+            host, public_port = Handler._public_address(self)
             lan = host not in ("127.0.0.1", "::1", "localhost")
             queued = wb_update_request.request_rollback(
                 version, running_version(),
-                port=self.server.server_port, lan=lan)
+                port=public_port, lan=lan)
         except wb_update_request.UpdateRequestError as exc:
             return self._json(409, {"ok": False, "msg": str(exc)})
         queued["ok"] = True
@@ -34716,6 +34765,14 @@ class Handler(BaseHTTPRequestHandler):
 
             def before_read():
                 flush_out()
+                # Go closes the internal HTTP/1 connection on cancellation.
+                # Heartbeat-only upstream blocks otherwise cause no writes and
+                # leave a cancelled chat holding both a slot and a socket.
+                if _HYBRID_SUPERVISOR is not None and self.server is _HYBRID_SUPERVISOR.internal_server:
+                    import select
+                    if select.select([self.connection], [], [], 0)[0]:
+                        if not self.connection.recv(1, socket.MSG_PEEK):
+                            raise ConnectionAbortedError("gateway stream cancelled")
 
             try:
                 with heartbeat:

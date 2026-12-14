@@ -14,7 +14,8 @@ import http.client
 import json
 import os
 import re
-import shutil
+import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import urllib.parse
@@ -27,27 +28,27 @@ if HERE not in sys.path:
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from _harness import GatewayProcess, build_synthetic_env, find_go_exe, gateway_binary_path  # noqa: E402
+from _harness import GatewayProcess, build_synthetic_env, gateway_binary_path  # noqa: E402
 from mock_upstream import MockUpstreamServer  # noqa: E402
 from reconcile import inspect_and_reconcile_ledger  # noqa: E402
 
 
 FIXTURE_PATH = os.path.join(HERE, "fixtures", "golden_cases.json")
-_VOLATILE_ID_RE = re.compile(r"\b(?:chatcmpl-wb-[A-Za-z0-9]+|resp_[A-Za-z0-9]+|msg_[A-Za-z0-9]+|rs_[A-Za-z0-9]+|fc_[A-Za-z0-9]+|ctc_[A-Za-z0-9]+|ws_[A-Za-z0-9]+|toolu_[A-Za-z0-9]+)\b")
+_VOLATILE_ID_RE = re.compile(r"\b(?:cmp_[A-Za-z0-9]+|chatcmpl-wb-[A-Za-z0-9]+|resp_[A-Za-z0-9]+|msg_[A-Za-z0-9]+|rs_[A-Za-z0-9]+|fc_[A-Za-z0-9]+|ctc_[A-Za-z0-9]+|ws_[A-Za-z0-9]+|toolu_[A-Za-z0-9]+)\b")
 
 
 def _normalize_value(val: Any, id_map: Dict[str, str], parent_key: str = "") -> Any:
     if isinstance(val, dict):
         out = {}
         for k, v in val.items():
-            if k in ("created", "created_at") and isinstance(v, (int, float)):
+            if k in ("created", "created_at", "first_chunk_at", "elapsed_ms") and isinstance(v, (int, float)):
                 out[k] = "<TS>"
             else:
                 out[k] = _normalize_value(v, id_map, parent_key=k)
         return out
     if isinstance(val, list):
         return [_normalize_value(x, id_map, parent_key=parent_key) for x in val]
-    if isinstance(val, str):
+    if isinstance(val, str) and parent_key in ("id", "item_id", "call_id", "response_id", "tool_use_id"):
         def _repl(m):
             raw = m.group(0)
             if raw not in id_map:
@@ -63,7 +64,7 @@ def _parse_sse_events(raw_bytes: bytes) -> List[Dict[str, Any]]:
     events: List[Dict[str, Any]] = []
     cur_event = ""
     cur_data: List[str] = []
-    for line in text.split("\n"):
+    for line in text.removesuffix("\n").split("\n"):
         if line == "":
             if cur_data:
                 data_str = "\n".join(cur_data)
@@ -85,12 +86,7 @@ def _parse_sse_events(raw_bytes: bytes) -> List[Dict[str, Any]]:
         elif line.startswith("data:"):
             cur_data.append(line[5:].lstrip())
     if cur_data:
-        data_str = "\n".join(cur_data)
-        try:
-            parsed = json.loads(data_str)
-        except Exception:
-            parsed = data_str
-        events.append({"event": cur_event or "message", "data": parsed})
+        events.append({"event": cur_event or "message", "incomplete": True})
     return events
 
 
@@ -153,6 +149,81 @@ def _compare_normalized(ref: Any, got: Any, path: str = "$") -> List[str]:
     return diffs
 
 
+def _expected_usage(route, call):
+    prompt, completion = call["prompt_tokens"], call["completion_tokens"]
+    cached, reasoning = call["cached_tokens"], call["reasoning_tokens"]
+    if route.startswith("/v1/messages"):
+        return dict(input_tokens=prompt - cached, output_tokens=completion,
+                    cache_creation_input_tokens=0, cache_read_input_tokens=cached)
+    if route.startswith("/v1/responses"):
+        return dict(input_tokens=prompt, output_tokens=completion, total_tokens=call["total_tokens"],
+                    input_tokens_details=dict(cached_tokens=cached),
+                    output_tokens_details=dict(reasoning_tokens=reasoning))
+    usage = dict(prompt_tokens=prompt, completion_tokens=completion, total_tokens=call["total_tokens"],
+                 credit=call["credit"], prompt_tokens_details=dict(cached_tokens=cached),
+                 completion_tokens_details=dict(reasoning_tokens=reasoning))
+    if cached:
+        usage.update(cache_read_input_tokens=cached, cached_tokens=cached, prompt_cache_hit_tokens=cached)
+    return usage
+
+
+def _golden_diffs(case, result, template, calls):
+    errors = []
+    mime = "text/event-stream" if case["stream"] else "application/json"
+    if result["content_type"] != mime:
+        errors.append(f"expected {mime}")
+    if len(calls) != case["expect_calls"]:
+        return errors + [f"expected {case['expect_calls']} upstream calls, got {len(calls)}"]
+    if calls:
+        call = calls[0]
+        if call["model"] != case["body"]["model"]:
+            errors.append("unexpected upstream model")
+        usage = _expected_usage(case["route"], call)
+        template = json.loads(json.dumps(template).replace('"$usage"', json.dumps(usage)))
+    return errors + _compare_normalized(template, result["body"])
+
+
+def _path_diffs(engine, case, before, after):
+    active = "go" if engine in ("passthrough", "go") else "python"
+    if any(not isinstance(s, dict) or s.get("active_engine") != active for s in (before, after)):
+        return [f"expected active_engine={active}"]
+    if active == "python":
+        return []
+    buckets = ("native", "delegate", "rejected")
+    for snapshot in (before, after):
+        hits = snapshot.get("hits")
+        if not isinstance(hits, dict) or not hits or any(
+                name not in buckets or not isinstance(counts, dict) for name, counts in hits.items()):
+            return ["missing or malformed runtime hit counters"]
+    if before.get("generation") is None or before.get("generation") != after.get("generation"):
+        return ["gateway restarted during case"]
+    route = case["route"].split("/")[2]
+    route = route if route in ("chat", "responses", "messages") else "other"
+    kind = case["expect_route_kind"]
+    # Passthrough delegates authentication to Python. Reserved paths always
+    # terminate at ingress, and native prepare must reject invalid credentials.
+    bucket = "delegate"
+    if kind == "reject" and (engine == "go" or route == "other"):
+        bucket = "rejected"
+    elif kind == "native_" + route:
+        bucket = "native" if engine == "go" else "delegate"
+    elif kind not in ("delegate", "reject"):
+        return ["invalid expected route kind"]
+    delta = {}
+    for name in buckets:
+        previous = before.get("hits", {}).get(name, {})
+        current = after.get("hits", {}).get(name, {})
+        for key in previous.keys() | current.keys():
+            a, b = previous.get(key, 0), current.get(key, 0)
+            if type(a) is not int or type(b) is not int or a < 0 or b < a:
+                return ["invalid runtime hit counter"]
+            if a != b:
+                delta[name, key] = b - a
+    if delta != {(bucket, route): 1}:
+        return [f"expected one {bucket}/{route} hit, observed {delta}"]
+    return []
+
+
 def run_engine_matrix(
     engine: str,
     cases: List[Dict[str, Any]],
@@ -160,7 +231,13 @@ def run_engine_matrix(
     out_dir: str,
     baseline_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if engine == "baseline" and not baseline_dir:
+    if engine not in ("baseline", "python", "go", "passthrough"):
+        raise ValueError("unknown engine")
+    # Bodies are pinned independently of the selected reference engine.
+    # Only usage is expanded from the mock so alternate seeds remain testable.
+    with open(os.path.join(HERE, "fixtures", "golden_bodies.json"), encoding="utf-8") as fh:
+        golden = json.load(fh)
+    if engine == "baseline" and (not baseline_dir or os.path.samefile(baseline_dir, ROOT)):
         raise ValueError("--baseline-dir is required when running engine 'baseline'")
     if engine in ("passthrough", "go") and not os.path.isfile(gateway_binary_path()):
         return {
@@ -197,31 +274,43 @@ def run_engine_matrix(
             with GatewayProcess(
                 acc_dir, usage_dir, env, extra_args=extra_args, log_path=log_p, repo_dir=repo_dir
             ) as gw:
+                status_snapshot = gw.hybrid_status()
+                truth_calls = []
                 for case in cases:
                     res = _send_case(gw.base_url, case, "wb-test-key-01")
+                    after = gw.hybrid_status()
+                    res["path_diffs"] = _path_diffs(engine, case, status_snapshot, after)
+                    status_snapshot = after
+                    calls = upstream.state.snapshot()["calls"][len(truth_calls):]
+                    for call in calls:
+                        # Client key and realm come from the isolated harness contract,
+                        # never from the ledger being checked.
+                        call.update(case_id=case["id"], key="k_test_1", realm="cn")
+                        if case["route"] != "/v1/chat/completions":
+                            call["msgs_sha"] = call["without_system_sha"]
+                    truth_calls.extend(calls)
+                    res["golden_diffs"] = _golden_diffs(case, res, golden[case["id"]], calls)
                     res["expect_status"] = case["expect_status"]
-                    res["status_ok"] = (res["status"] == case["expect_status"])
+                    res["status_ok"] = res["status"] == case["expect_status"]
                     results.append(res)
-                # Capture internal gateway status if available (passthrough/go)
-                if engine in ("passthrough", "go"):
-                    try:
-                        # Check public /_internal/... returns 404 (already a case), read via supervisor log or health
-                        pass
-                    except Exception:
-                        pass
-            # Gateway stopped cleanly; snapshot SQLite ledger + truth
-            shutil.copy2(os.path.join(usage_dir, "ledger.sqlite3"), os.path.join(eng_out, "ledger.sqlite3"))
+            # Include committed WAL pages even if shutdown left a sidecar.
+            with closing(sqlite3.connect(os.path.join(usage_dir, "ledger.sqlite3"))) as src:
+                with closing(sqlite3.connect(os.path.join(eng_out, "ledger.sqlite3"))) as dst:
+                    src.backup(dst)
             truth = upstream.state.snapshot()
-            # Responses/Messages locally normalize or estimate slightly differently only if missing usage
+            # A late call changes total_calls and fails strict reconciliation.
+            truth["calls"] = truth_calls
             with open(os.path.join(eng_out, "truth.json"), "w", encoding="utf-8") as fh:
                 json.dump(truth, fh, ensure_ascii=False, indent=2)
 
     rec = inspect_and_reconcile_ledger(
         os.path.join(eng_out, "ledger.sqlite3"),
         os.path.join(eng_out, "truth.json"),
-        strict=False,
+        strict=True,
     )
-    all_status_ok = all(r["status_ok"] for r in results)
+    all_status_ok = bool(results) and all(
+        r["status_ok"] and not r["golden_diffs"] and not r["path_diffs"] for r in results
+    )
     out = {
         "engine": engine,
         "ok": all_status_ok and bool(rec.get("ok")),
@@ -246,12 +335,19 @@ def main():
     with open(FIXTURE_PATH, "r", encoding="utf-8") as fh:
         fixture = json.load(fh)
     cases = fixture["cases"]
+    if len({c["id"] for c in cases}) != len(cases):
+        ap.error("duplicate golden case id")
     engines = [e.strip() for e in args.engines.split(",") if e.strip()]
+    if not engines:
+        ap.error("at least one engine required")
     os.makedirs(args.out, exist_ok=True)
 
     runs: Dict[str, Any] = {}
     for eng in engines:
-        runs[eng] = run_engine_matrix(eng, cases, args.seed, args.out, baseline_dir=args.baseline_dir)
+        try:
+            runs[eng] = run_engine_matrix(eng, cases, args.seed, args.out, baseline_dir=args.baseline_dir)
+        except RuntimeError as exc:
+            runs[eng] = {"ok": False, "error": str(exc)}
 
     # Golden diff against reference engine (baseline if present, else python)
     ref_eng = "baseline" if "baseline" in runs and runs["baseline"].get("cases") else (
@@ -289,6 +385,9 @@ def main():
         "runs": {
             k: {
                 "ok": v.get("ok"),
+                "error": v.get("error"),
+                "failed_cases": [c["id"] for c in v.get("cases", [])
+                                 if not c["status_ok"] or c["golden_diffs"] or c["path_diffs"]],
                 "truth_calls": v.get("truth_calls"),
                 "reconcile_ok": (v.get("reconcile") or {}).get("ok"),
                 "reconcile_events": (v.get("reconcile") or {}).get("event_count"),
