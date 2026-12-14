@@ -242,3 +242,106 @@ data: [DONE]
 		t.Fatalf("%v %s %s", err, live.String(), res.Final)
 	}
 }
+
+func TestNativeToolErrorUsage(t *testing.T) {
+	// A named error can carry the only usage report. Preserve it for finish,
+	// without exposing an orphaned tool as a completed result.
+	const input = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{"}}]}}]}
+
+event: error
+data: {"message":"private failure","usage":{"total_tokens":17,"credit":0.005}}
+
+data: [DONE]
+
+`
+	for _, route := range []string{"chat", "responses", "messages"} {
+		t.Run(route, func(t *testing.T) {
+			for _, stream := range []bool{false, true} {
+				var live bytes.Buffer
+				result, err := translateNative(nativePlan{RouteKind: route, Stream: stream}, strings.NewReader(input), func(frame []byte) error {
+					live.Write(frame)
+					return nil
+				})
+				if err == nil || len(result.Final) != 0 || strings.Contains(err.Error(), "private") {
+					t.Fatalf("stream=%v error=%v final=%s", stream, err, result.Final)
+				}
+				if result.Usage["total_tokens"] != float64(17) || result.Usage["credit"] != 0.005 {
+					t.Errorf("stream=%v missing error usage: %v", stream, result.Usage)
+				}
+				if stream != strings.Contains(live.String(), "call_1") {
+					t.Fatalf("stream=%v live=%s", stream, live.String())
+				}
+				for _, bad := range []string{"private", "[DONE]", "response.completed", "response.output_item.done", "message_stop", "message_delta"} {
+					if strings.Contains(live.String(), bad) {
+						t.Fatalf("unexpected %s: %s", bad, live.String())
+					}
+				}
+			}
+		})
+	}
+}
+
+const printedWeather = `<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="weather"><｜｜DSML｜｜ parameter name="city" string="true"> 上海 </｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>`
+
+func TestNativeChatPrintedCalls(t *testing.T) {
+	for _, block := range []string{printedWeather, strings.ReplaceAll(printedWeather, "｜｜", "|"),
+		`<run_code><parameter name="city">上海</｜｜DSML｜｜ parameter></run_code></invoke></｜｜DSML｜｜ calls>`} {
+		name := "weather"
+		if strings.HasPrefix(block, "<run_code>") {
+			name = "run_code"
+		}
+		var parts []responseObject
+		for _, c := range "start " + block + " end" {
+			parts = append(parts, responseObject{"content": string(c)})
+		}
+		for _, stream := range []bool{false, true} {
+			var text string
+			var calls []any
+			var finish string
+			res, err := translateNative(nativePlan{RouteKind: "chat", Stream: stream}, strings.NewReader(responseTestInput("stop", parts...)), func(frame []byte) error {
+				if !stream {
+					t.Fatal("premature nonstream output")
+				}
+				chunk := chatTestObject(t, bytes.TrimPrefix(frame, []byte("data: ")))
+				d := chatMap(chatMap(chatList(chunk["choices"])[0])["delta"])
+				text += chatString(d["content"])
+				calls = append(calls, chatList(d["tool_calls"])...)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stream {
+				line, _, _ := bytes.Cut(res.Final, []byte("\n"))
+				chunk := chatTestObject(t, bytes.TrimPrefix(line, []byte("data: ")))
+				finish = chatString(chatMap(chatList(chunk["choices"])[0])["finish_reason"])
+			} else {
+				choice := chatMap(chatList(chatTestObject(t, res.Final)["choices"])[0])
+				msg := chatMap(choice["message"])
+				text, finish, calls = chatString(msg["content"]), chatString(choice["finish_reason"]), chatList(msg["tool_calls"])
+			}
+			if text != "start  end" || len(calls) != 1 || finish != "tool_calls" {
+				t.Fatalf("stream=%v text=%q calls=%v finish=%s", stream, text, calls, finish)
+			}
+			tc := chatMap(calls[0])
+			fn := chatMap(tc["function"])
+			if fn["name"] != name || chatTestObject(t, []byte(chatString(fn["arguments"])))["city"] != "上海" || !strings.HasPrefix(chatString(tc["id"]), "call_") {
+				t.Fatal(tc)
+			}
+		}
+	}
+}
+
+func TestNativeChatPrintedCallBoundaries(t *testing.T) {
+	for _, text := range []string{"1 < 2", "<div>example</div>", "<|other|>", strings.TrimSuffix(printedWeather, "</｜｜DSML｜｜ calls>"),
+		strings.Replace(printedWeather, "</｜｜DSML｜｜ parameter>", "", 1)} {
+		calls := chatTools{}
+		if got := recoverPrintedCalls(text, calls); got != text || len(calls) != 0 {
+			t.Fatalf("text=%q calls=%v", got, calls)
+		}
+	}
+	calls := chatTools{0: &chatTool{kind: "function"}}
+	if got := recoverPrintedCalls(printedWeather, calls); got != printedWeather || len(calls) != 1 {
+		t.Fatal("structured call lost precedence")
+	}
+}

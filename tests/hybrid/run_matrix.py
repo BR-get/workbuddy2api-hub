@@ -4,7 +4,6 @@
 Supported engines:
   - baseline    : clean baseline checkout via --baseline-dir (optional)
   - python      : current code with --gateway-engine python
-  - passthrough : current code with --gateway-engine go and empty native_routes
   - go          : current code with --gateway-engine go --gateway-native-routes chat,responses,messages
 
 Run with: python tests/hybrid/run_matrix.py --engines python --seed 260 --out <dir>
@@ -184,7 +183,7 @@ def _golden_diffs(case, result, template, calls):
 
 
 def _path_diffs(engine, case, before, after):
-    active = "go" if engine in ("passthrough", "go") else "python"
+    active = "go" if engine == "go" else "python"
     if any(not isinstance(s, dict) or s.get("active_engine") != active for s in (before, after)):
         return [f"expected active_engine={active}"]
     if active == "python":
@@ -231,7 +230,7 @@ def run_engine_matrix(
     out_dir: str,
     baseline_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if engine not in ("baseline", "python", "go", "passthrough"):
+    if engine not in ("baseline", "python", "go"):
         raise ValueError("unknown engine")
     # Bodies are pinned independently of the selected reference engine.
     # Only usage is expanded from the mock so alternate seeds remain testable.
@@ -239,7 +238,7 @@ def run_engine_matrix(
         golden = json.load(fh)
     if engine == "baseline" and (not baseline_dir or os.path.samefile(baseline_dir, ROOT)):
         raise ValueError("--baseline-dir is required when running engine 'baseline'")
-    if engine in ("passthrough", "go") and not os.path.isfile(gateway_binary_path()):
+    if engine == "go" and not os.path.isfile(gateway_binary_path()):
         return {
             "engine": engine,
             "ok": False,
@@ -251,7 +250,7 @@ def run_engine_matrix(
     gw_engine = "python" if engine in ("baseline", "python") else "go"
     native_routes = ["chat", "responses", "messages"] if engine == "go" else []
     extra_args: List[str] = []
-    if engine in ("passthrough", "go"):
+    if engine == "go":
         extra_args.extend(["--gateway-engine", gw_engine])
         if native_routes:
             extra_args.extend(["--gateway-native-routes", ",".join(native_routes)])
@@ -326,7 +325,7 @@ def run_engine_matrix(
 
 def main():
     ap = argparse.ArgumentParser(description="Run hybrid golden matrix & reconciliation")
-    ap.add_argument("--engines", default="python", help="Comma-separated engines: baseline,python,passthrough,go")
+    ap.add_argument("--engines", default="python", help="Comma-separated engines: baseline,python,go")
     ap.add_argument("--seed", type=int, default=260)
     ap.add_argument("--out", required=True, help="Artifact output directory")
     ap.add_argument("--baseline-dir", default=None, help="Path to clean baseline checkout for 'baseline' engine")

@@ -212,14 +212,71 @@ class BenchmarkTests(unittest.TestCase):
 
         before = status(10, 4)
         for engine, after, valid in (
-                ("go", status(13, 4), True), ("passthrough", status(10, 7), True),
+                ("go", status(13, 4), True),
                 ("go", status(10, 7), False), ("go", status(12, 5), False),
                 ("go", status(13, 4, 1), False), ("go", status(13, 4, engine="python"), False),
-                ("go", status(13, 4, inflight=1), False), ("passthrough", status(13, 4), False)):
+                ("go", status(13, 4, inflight=1), False),):
             row = dict(modes={"short": 1, "sse": 2, "panel": 1}, status="passed")
             bench._verify_hits(engine, before, after, row)
             self.assertEqual(row["route_valid"], valid)
             self.assertEqual(row["status"] == "passed", valid)
+
+    def test_failed_warmup_keeps_route_evidence(self):
+        def snapshot(native, rejected):
+            return dict(active_engine="go", generation=7, pending_settlements=0,
+                        hits=dict(native=dict(chat=native), delegate=dict(chat=0),
+                                  rejected=dict(chat=rejected)))
+
+        for rejected, expected_error in ((1, "runtime route verification failed"),
+                                         (0, "warmup failed")):
+            warm = dict(status="failed", modes={"short": 4}, errors=1, error_rate=0.25,
+                        mock_valid=False, failures_by_status={"403": 1})
+            with self.subTest(rejected=rejected), patch.object(bench, "_mock"), \
+                    patch.object(bench, "build_synthetic_env", return_value=("a", "u", {})), \
+                    patch.object(bench, "gateway_binary_path", return_value=__file__), \
+                    patch.object(bench, "GatewayProcess") as process, \
+                    patch.object(bench, "_phase", return_value=warm) as phase, \
+                    patch.object(bench, "sample_process_tree") as sample:
+                gw = process.return_value
+                gw.hybrid_status.side_effect = [snapshot(10, 2), snapshot(14 - rejected, 2 + rejected)]
+                row = bench._run_one_cell("go", 1, 1, 2, "short", 260)
+                phase.assert_called_once()
+                sample.assert_not_called()
+                gw.stop.assert_called_once()
+                self.assertEqual((row["status"], row["phase"], row["error"]),
+                                 ("failed", "warmup", expected_error))
+                self.assertEqual(row["route_valid"], not rejected)
+                self.assertTrue(row["generation_match"])
+                self.assertEqual(row["expected_chat_hits"], 4)
+                self.assertEqual(row["native_chat_hits"], 4 - rejected)
+                self.assertEqual(row["rejected_chat_hits"], rejected)
+                self.assertEqual(row["failures_by_status"], {"403": 1})
+                self.assertEqual(row["error_rate"], 0.25)
+                self.assertFalse(row["mock_valid"])
+                summary, = bench._summarize([row])
+                self.assertEqual((summary["phase"], summary["error"]), ("warmup", expected_error))
+                self.assertNotIn("median_rps", summary)
+
+    def test_exception_diagnostics_are_redacted(self):
+        secret = "fixture-private-value"
+        with tempfile.TemporaryDirectory() as out, redirect_stdout(io.StringIO()) as stdout, \
+                patch.object(bench, "_verify_direct_mock",
+                             side_effect=[ValueError(secret), {"status": "passed"}]), \
+                patch.object(bench, "_run_one_cell", side_effect=TypeError(secret)) as run:
+            rc = bench.main(["--out", out, "--concurrency", "1,2", "--repeat", "1"])
+            self.assertEqual(rc, 1)
+            run.assert_called_once()
+            report = json.loads((Path(out) / "raw_runs.json").read_text(encoding="utf8"))
+            self.assertEqual(report["rows"][0]["status"], "blocked")
+            for item, phase, error in ((report["direct_checks"][0], "direct", "ValueError"),
+                                       (report["rows"][1], "cell", "TypeError")):
+                self.assertEqual((item["status"], item["phase"], item["error"]), ("failed", phase, error))
+                self.assertRegex(item["error_site"], r"^bench[.]py:main:[0-9]+$")
+            summary = json.loads((Path(out) / "summary.json").read_text(encoding="utf8"))["summary"]
+            self.assertEqual(summary[1]["error_site"], report["rows"][1]["error_site"])
+            for text in [stdout.getvalue()] + [p.read_text(encoding="utf8") for p in Path(out).iterdir()]:
+                self.assertNotIn(secret, text)
+                self.assertNotIn(bench.HERE, text)
 
     def test_cli_failed_cells_and_direct_check(self):
         for check, cell in (("failed", None), ("passed", "blocked"), ("passed", "failed")):

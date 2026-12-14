@@ -703,7 +703,7 @@ class RouteRegistrationTests(PricingTestCase):
 
     def test_do_post_routes_the_pricing_writes(self):
         path = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "wb_proxy.py")
+            os.path.abspath(__file__))), "wb_http_dispatch.py")
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
         body = source.split("def do_POST(self):", 1)[1]

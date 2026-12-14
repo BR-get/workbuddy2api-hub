@@ -43,6 +43,7 @@ import urllib.parse
 import urllib.request
 
 import wb_accounts
+import wb_go_outbound
 import wb_media
 
 #: 生图 / 改图单次请求上限。实测单张 12.9–38.7 秒，留足余量。
@@ -94,6 +95,41 @@ VIDEO_TASKS_PATH = "/v2/videos/tasks"
 
 # ---------------------------------------------------------------- 出站底座
 
+def _open(account, request, timeout):
+    """Keep the prepared media request and its account proxy together."""
+    proxy = account.proxy
+    redirects = urllib.request.HTTPRedirectHandler()
+    visited = {}
+    while True:
+        try:
+            return wb_go_outbound.urlopen(
+                request, kind="media", timeout=timeout, proxy=proxy,
+                fallback=lambda: wb_accounts.urlopen(request, timeout=timeout, proxy=proxy))
+        except urllib.error.HTTPError as exc:
+            # The Go transport returns a single hop. Match urllib's method
+            # rules without replaying a paid POST or forwarding credentials
+            # to a different origin. Signed artifact GETs have no auth headers.
+            if exc.code not in (301, 302, 303, 307, 308) or not wb_go_outbound.active():
+                raise
+            location = exc.headers.get("Location") or exc.headers.get("URI")
+            if not location:
+                raise
+            target = urllib.parse.urljoin(request.full_url, location)
+            source = urllib.parse.urlsplit(request.full_url)
+            dest = urllib.parse.urlsplit(target)
+            if dest.scheme not in ("http", "https") or dest.username is not None:
+                raise
+            if request.header_items() and (source.scheme, source.netloc) != (dest.scheme, dest.netloc):
+                raise
+            if (len(visited) >= redirects.max_redirections
+                    or visited.get(target, 0) >= redirects.max_repeats):
+                raise
+            with exc:
+                request = redirects.redirect_request(
+                    request, exc, exc.code, exc.reason, exc.headers, target)
+            visited[target] = visited.get(target, 0) + 1
+
+
 def _error_body(exc, limit=2000):
     """把 HTTPError 的响应体读出来（尽量读一次、缓存起来）。
 
@@ -128,7 +164,7 @@ def _post(account, path, body, timeout, phase):
         url, data=payload, method="POST",
         headers=account.headers(purpose="media", media_identity=_IDENTITY))
     try:
-        with wb_accounts.urlopen(request, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, request, timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         text = _error_body(exc).decode("utf-8", "replace")
@@ -149,7 +185,7 @@ def _get_json(account, path, timeout):
     request = urllib.request.Request(
         url, method="GET", headers=account.headers(purpose="media", media_identity=_IDENTITY))
     try:
-        with wb_accounts.urlopen(request, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, request, timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         text = _error_body(exc).decode("utf-8", "replace")
@@ -230,7 +266,7 @@ def fetch_bytes(account, url, timeout=IMAGE_TIMEOUT_SECONDS):
     """
     request = urllib.request.Request(url, method="GET")
     try:
-        with wb_accounts.urlopen(request, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, request, timeout) as response:
             data = response.read()
     except urllib.error.HTTPError as exc:
         raise wb_media.MediaError(
@@ -250,7 +286,7 @@ def download_video(account, url, dest_dir, index=0, timeout=VIDEO_DOWNLOAD_TIMEO
     """
     request = urllib.request.Request(url, method="GET")
     try:
-        with wb_accounts.urlopen(request, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, request, timeout) as response:
             data = response.read()
     except urllib.error.HTTPError as exc:
         raise wb_media.MediaError(
@@ -328,7 +364,7 @@ def upload_reference_file(account, data, filename, timeout=UPLOAD_TIMEOUT_SECOND
     request = urllib.request.Request(account.chat_base_url() + UPLOAD_PRESIGN_PATH,
                                      method="POST", data=body, headers=headers)
     try:
-        with wb_accounts.urlopen(request, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, request, timeout) as response:
             payload = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         raise wb_media.MediaError(
@@ -341,7 +377,7 @@ def upload_reference_file(account, data, filename, timeout=UPLOAD_TIMEOUT_SECOND
                                  data=bytes(data),
                                  headers={"Content-Type": "application/octet-stream"})
     try:
-        with wb_accounts.urlopen(put, timeout=timeout, proxy=account.proxy) as response:
+        with _open(account, put, timeout) as response:
             if response.status not in (200, 201, 204):
                 raise wb_media.MediaError(
                     "UPSTREAM", "上传到 COS 失败（HTTP %d）" % response.status)

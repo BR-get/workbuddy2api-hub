@@ -292,7 +292,7 @@ def backup_current(root, package, files, version):
                 shutil.copy2(src, dst)
                 break
             except PermissionError:
-                if not rel.startswith("bin/wb-tls-bridge-") or attempt == 19:
+                if not rel.startswith(("bin/wb-tls-bridge-", "bin/wb-gateway-")) or attempt == 19:
                     raise
                 time.sleep(0.25)
         saved.append(rel)

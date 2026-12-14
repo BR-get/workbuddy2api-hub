@@ -4916,3 +4916,16 @@ class PanelSessions(object):
                 self._tokens[keep_token] = expiry
             else:
                 self._tokens.clear()
+
+
+def save_gateway_mode(accounts_dir, engine, routes, fallback):
+    """Keep engine, route whitelist and failure policy in one atomic write."""
+    if (engine not in GATEWAY_ENGINE_VALUES or type(fallback) is not bool
+            or not isinstance(routes, list) or any(r not in GATEWAY_NATIVE_ROUTE_VALUES for r in routes)
+            or (engine == "python" and routes)):
+        raise ValueError("invalid gateway mode")
+    with _lock:
+        data = load(accounts_dir)
+        data.update(gateway_engine=engine, gateway_native_routes=list(routes),
+                    gateway_fallback_python=fallback)
+        save(accounts_dir, data)

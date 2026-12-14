@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import secrets
@@ -14,6 +15,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from collections import namedtuple
 
+_HybridOwner = namedtuple("_HybridOwner", "epoch")
 _FileStat = namedtuple("_FileStat", "st_size st_mtime_ns st_ino st_dev")
 
 NAME = "ledger.sqlite3"
@@ -110,8 +112,15 @@ def _meta(cx):
     return json.loads(state[0])
 
 
+def _write_one(cx, sql, params):
+    # A trigger can silently skip a statement with RAISE(IGNORE). Never
+    # acknowledge a transaction with only part of the required writes.
+    if cx.execute(sql, params).rowcount != 1:
+        raise sqlite3.IntegrityError("required ledger write was skipped")
+
+
 def _save(cx, state):
-    cx.execute("INSERT OR REPLACE INTO metadata VALUES(1,?)", (json.dumps(state),))
+    _write_one(cx, "INSERT OR REPLACE INTO metadata VALUES(1,?)", (json.dumps(state),))
 
 
 def _blank():
@@ -130,9 +139,9 @@ def _insert(cx, state, row, raw, archived=False):
         idx = state["offset"]
     outcome = row.get("outcome") or ("failed" if row.get("error") else "completed")
     event = sql._event(idx, row, raw, outcome)
-    cx.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", event)
+    _write_one(cx, "INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", event)
     if not row.get("error"):
-        cx.execute(sql._ADD, (event[3] or "(unattributed)", event[4] or "?", idx, *event[7:13]))
+        _write_one(cx, sql._ADD, (event[3] or "(unattributed)", event[4] or "?", idx, *event[7:13]))
     state["legacy"] |= not bool(event[2])
     state["requests"] += event[7]
     state["tokens"] += event[12]
@@ -369,7 +378,9 @@ class Ledger:
         self.media_dir = None
         self.anchor = None
         self._hybrid_lock = threading.Lock()
+        self._admission_fault = None
         self._hybrid_writer = None
+        self._hybrid_owner = None
         self._hybrid_identity = self._file_identity()
         with closing(self.connection()) as cx:
             if cx.execute("PRAGMA application_id").fetchone()[0] != APP:
@@ -431,18 +442,41 @@ class Ledger:
         if cx is not None:
             cx.close()
 
-    def hybrid_close(self):
-        """Wait for a running transaction and fence late writers until recovery."""
+    def hybrid_current(self, owner):
+        return self._hybrid_owner is owner and self._hybrid_identity is not None
+
+    def hybrid_close(self, owner=None):
+        """Fence the retiring supervisor and quarantine its orphaned intents.
+
+        A later recovery may already own this same Ledger. Plain storage
+        shutdown (no owner) only closes handles, preserving recovery data.
+        """
         with self._hybrid_lock:
+            if owner is not None and owner is not self._hybrid_owner:
+                return 0
+            identity = self._hybrid_identity
             self._hybrid_identity = None
             self._drop_hybrid_writer()
+            if owner is None or identity is None:
+                return 0
+            if self._file_identity() != identity:
+                raise sqlite3.OperationalError("ledger replaced during shutdown")
+            with self.connect(True) as cx:
+                # Quarantine in one transaction, including intents which no
+                # longer have a live lease after a failed cancellation.
+                count = self._quarantine(cx, only_epoch=owner.epoch)
+                if self._file_identity() != identity:
+                    raise sqlite3.OperationalError("ledger replaced during shutdown")
+            self._hybrid_owner = None
+            return count
 
     @contextmanager
-    def _hybrid_write(self):
+    def _hybrid_write(self, *, admission=False):
         # SQLite serializes writers anyway. Hold the mutex through COMMIT or
         # ROLLBACK, including when a different request thread owns the handle.
         if not self._hybrid_lock.acquire(timeout=10):
             raise sqlite3.OperationalError("hybrid writer locked")
+        alert = None
         try:
             identity = self._hybrid_identity
             if identity is None or self._file_identity() != identity:
@@ -455,14 +489,25 @@ class Ledger:
                 # Also catch a swap while waiting for SQLite's writer lock.
                 if self._file_identity() != identity:
                     raise sqlite3.OperationalError("ledger replaced during settlement")
-        except BaseException:
+        except BaseException as exc:
             self._drop_hybrid_writer()
+            # Admission converts storage failures to a generic 503. Report
+            # each fault once, with no SQL, path, request ID or payload.
+            if admission and isinstance(exc, (sqlite3.Error, OSError)):
+                reason = getattr(exc, "sqlite_errorname", None) or type(exc).__name__
+                if self._admission_fault != reason:
+                    alert = self._admission_fault = reason
             raise
+        else:
+            if admission:
+                self._admission_fault = None
         finally:
             self._hybrid_lock.release()
+            if alert:
+                logging.getLogger(__name__).error("Hybrid ledger admission failed (%s)", alert)
 
     def hybrid_begin(self, request_id, epoch):
-        with self._hybrid_write() as cx:
+        with self._hybrid_write(admission=True) as cx:
             idx, name, _ = _hybrid_entry(cx, request_id)
             if name is not None:
                 return False
@@ -471,7 +516,7 @@ class Ledger:
                 return False
             now = time.time_ns()
             data = dict(request_id=request_id, epoch=epoch, ts_ms=now // 1_000_000)
-            cx.execute("INSERT INTO extra(id,name,data,stamp) VALUES(?,'hybrid_intent',?,?)",
+            _write_one(cx, "INSERT INTO extra(id,name,data,stamp) VALUES(?,'hybrid_intent',?,?)",
                        (idx, json.dumps(data).encode(), now))
         return True
 
@@ -490,25 +535,49 @@ class Ledger:
                 return _hybrid_replay(data, digest)
             if name != "hybrid_intent" or data["epoch"] != epoch:
                 return "conflict"
+            # Unknown work belongs in hybrid_unresolved, never in events.
+            # The legacy insert path treats a missing outcome as completed
+            # and uses the error flag to exclude failures from account_totals.
+            outcome = row.get("outcome")
+            if outcome not in ("completed", "failed", "client_aborted", "upstream_aborted"):
+                return "conflict"
             event = dict(row, request_id=request_id, gateway_event_id=request_id + ":0")
+            if outcome == "completed":
+                status = row.get("status", 200)
+                if row.get("error") or type(status) is not int or not 200 <= status < 300:
+                    return "conflict"
+            else:
+                event["error"] = True
             raw = (json.dumps(event, ensure_ascii=False, allow_nan=False) + "\n").encode()
             self._append(cx, event, raw)
             data["digest"] = digest
-            marker = cx.execute("UPDATE extra SET name='hybrid_settled',data=?,stamp=? WHERE id=?",
-                                (json.dumps(data).encode(), time.time_ns(), idx))
-            if marker.rowcount != 1:
-                raise sqlite3.IntegrityError("missing settlement marker")
+            _write_one(cx, "UPDATE extra SET name='hybrid_settled',data=?,stamp=? WHERE id=?",
+                       (json.dumps(data).encode(), time.time_ns(), idx))
         return "committed"
 
     def hybrid_unresolved(self, request_id, epoch):
         with self._hybrid_write() as cx:
             idx, name, data = _hybrid_entry(cx, request_id)
             if name == "hybrid_intent" and data["epoch"] == epoch:
-                cx.execute("UPDATE extra SET name='hybrid_unresolved',stamp=? WHERE id=?",
+                _write_one(cx, "UPDATE extra SET name='hybrid_unresolved',stamp=? WHERE id=?",
                            (time.time_ns(), idx))
 
-    def hybrid_recover(self, epoch):
-        """Fence old prepares and quarantine unfinished work before accepting traffic."""
+    @staticmethod
+    def _quarantine(cx, *, only_epoch=None, keep_epoch=None):
+        now = time.time_ns()
+        intents = cx.execute("SELECT id,data FROM extra WHERE name='hybrid_intent'").fetchall()
+        count = 0
+        for idx, data in intents:
+            epoch = json.loads(data)["epoch"]
+            if epoch == keep_epoch or (only_epoch is not None and epoch != only_epoch):
+                continue
+            _write_one(cx, "UPDATE extra SET name='hybrid_unresolved',stamp=? WHERE id=?",
+                       (now, idx))
+            count += 1
+        return count
+
+    def hybrid_recover(self, epoch, *, restart=False):
+        """Return a per-controller ownership token. A fresh Native has no live leases."""
         with self._hybrid_lock:
             self._hybrid_identity = None
             self._drop_hybrid_writer()
@@ -516,14 +585,14 @@ class Ledger:
             with self.connect(True) as cx:
                 now = time.time_ns()
                 cx.execute("DELETE FROM extra WHERE name='hybrid_epoch'")
-                cx.execute("INSERT INTO extra(name,data,stamp) VALUES('hybrid_epoch',?,?)",
+                _write_one(cx, "INSERT INTO extra(name,data,stamp) VALUES('hybrid_epoch',?,?)",
                            (json.dumps(epoch).encode(), now))
-                intents = cx.execute("SELECT id,data FROM extra WHERE name='hybrid_intent'").fetchall()
-                cx.executemany("UPDATE extra SET name='hybrid_unresolved',stamp=? WHERE id=?",
-                               ((now, idx) for idx, data in intents if json.loads(data)["epoch"] != epoch))
+                self._quarantine(cx, keep_epoch=None if restart else epoch)
                 if self._file_identity() != identity:
                     raise sqlite3.OperationalError("ledger replaced during recovery")
             self._hybrid_identity = identity
+            self._hybrid_owner = _HybridOwner(epoch)
+            return self._hybrid_owner
 
     def hybrid_counts(self):
         with self.connect() as cx:

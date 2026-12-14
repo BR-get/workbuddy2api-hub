@@ -137,7 +137,7 @@ def build_synthetic_env(
     if enable_messages:
         env["WB_ENABLE_ANTHROPIC_MESSAGES"] = "1"
     env["WB_GATEWAY_ENGINE"] = gateway_engine
-    if native_routes is not None:
+    if native_routes:
         env["WB_GATEWAY_NATIVE_ROUTES"] = ",".join(native_routes)
     return acc_dir, usage_dir, env
 

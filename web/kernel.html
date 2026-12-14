@@ -1,0 +1,14 @@
+        <div class="kp-head"><h2 class="tw-section-title">网关内核 <em id="kernelState" role="status">读取中</em></h2>
+          <div class="kp-tools"><span id="kernelUpdated"></span><button type="button" id="kernelRefresh">刷新</button></div>
+        </div>
+        <div class="kp-summary"><div><span>当前运行</span><strong id="kernelRunning">—</strong><small id="kernelRunningRoutes" hidden></small></div><div><span>已保存</span><strong id="kernelSaved">—</strong><small id="kernelSavedRoutes" hidden></small></div><div><span>用量账本</span><strong id="kernelStore">—</strong></div><div><span>运行时长</span><strong id="kernelUptime">—</strong></div></div>
+        <div id="kernelNotice" class="kp-notice" role="status" hidden></div>
+        <fieldset id="kernelModes" disabled>
+          <legend>选择内核</legend>
+          <div class="kp-options">
+            <label><input type="radio" name="kernelMode" value="python"><span><b>Python 经典</b><small>沿用完整 Python 处理流程，默认模式。</small></span></label>
+            <label><input type="radio" name="kernelMode" value="native"><span><b>Go 原生 · 实验性</b><small>Go 处理已启用的原生路由，其他请求仍由 Python 处理。需 SQLite 主账本。</small></span></label>
+          </div>
+          <label class="kp-fallback"><input id="kernelFallback" type="checkbox">Go 异常退出时自动切回 Python，不重放已发出的请求</label>
+        </fieldset>
+        <div class="kp-actions"><span id="kernelHint" role="status"></span><button type="button" id="kernelSave" disabled>仅保存</button><button type="button" class="primary" id="kernelApply" disabled>保存并切换</button></div>

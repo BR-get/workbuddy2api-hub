@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,8 @@ const (
 )
 
 type bootstrap struct {
+	Resident     bool     `json:"resident,omitempty"`
+	LedgerPath   string   `json:"ledger_path,omitempty"`
 	NativeRoutes []string `json:"native_routes"`
 	Major        int      `json:"protocol_major"`
 	Minor        int      `json:"protocol_minor"`
@@ -63,6 +66,14 @@ func (b bootstrap) validate() error {
 	if _, _, err := net.SplitHostPort(b.Listen); err != nil {
 		return errors.New("invalid public address")
 	}
+	if len(b.NativeRoutes) == 0 {
+		return errors.New("native routes required")
+	}
+	for _, route := range b.NativeRoutes {
+		if route != "chat" && route != "messages" && route != "responses" {
+			return errors.New("unknown native route")
+		}
+	}
 	if b.DrainMS < 0 || b.DrainMS > 3600000 {
 		return errors.New("invalid drain timeout")
 	}
@@ -76,7 +87,10 @@ func (b bootstrap) handshake(ctx context.Context, admin, public string) error {
 		method := "GET"
 		if step == "ready" {
 			method = "POST"
-			caps := []string{"passthrough"}
+			caps := []string{"delegate", "outbound_v1"}
+			if b.LedgerPath != "" {
+				caps = append(caps, "deep_v1")
+			}
 			for _, k := range []string{"chat", "responses", "messages"} {
 				if b.enabled(k) {
 					caps = append(caps, "native_"+k)
@@ -133,14 +147,44 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(409)
 		return
 	}
+	if r.Method == "POST" && r.URL.Path == "/outbound" {
+		g.outbound(w, r)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case r.Method == "POST" && r.URL.Path == "/probe" && g.deep != nil:
+		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second))
+		g.probe(w, r)
+	case r.Method == "POST" && r.URL.Path == "/policy" && g.deep != nil:
+		var p deepPolicy
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFrame))
+		if err != nil || json.Unmarshal(data, &p) != nil || !g.deep.install(&p) {
+			http.Error(w, "policy rejected", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "renew_uid": g.deep.renewDue(&p, time.Now().Unix())})
 	case r.Method == "GET" && r.URL.Path == "/status":
+		var active, settled int64
+		var blocked bool
+		if g.deep != nil {
+			active = g.deep.active.Load()
+			settled = g.deep.settled.Load()
+			blocked = g.deep.blocked.Load() || !g.deep.policy.Load().current()
+		}
 		g.mu.Lock()
+		m := &g.metrics
+		mean := m.total / time.Duration(max(m.calls, 1))
 		data, _ := json.Marshal(map[string]any{
 			"ok": true, "epoch": g.cfg.Epoch, "version": version,
-			"active_engine": "go", "mode": g.mode, "hits": g.hits, "native_routes": g.cfg.NativeRoutes,
+			"independent": g.deep != nil, "deep_active": active, "deep_settled": settled, "deep_blocked": blocked, "active_engine": "go", "mode": g.mode, "hits": g.hits, "native_routes": g.cfg.NativeRoutes,
+			"queued": g.queued, "goroutines": runtime.NumGoroutine(),
+			"outbound_active": g.outboundActive, "outbound_calls": g.outboundCalls, "outbound_errors": g.outboundErrors,
+			"connections_new": m.fresh, "connections_reused": m.reused,
+			"ipc_calls": m.calls, "ipc_errors": m.failures,
+			"ipc_latency_ms": mean.Milliseconds(), "ipc_latency_max_ms": m.max.Milliseconds(),
+			"fallback_reasons": m.fallback, "transport_errors": m.transport,
 			"inflight": g.inflight, "draining": g.draining, "pending_settlements": g.pending,
 			"native_attempts": g.attempts, "settlement_failures": g.unacked,
 		})
@@ -216,13 +260,21 @@ func run(ctx context.Context, stdin io.Reader) error {
 	}
 	defer local.Close()
 	g := newGateway(b)
+	if b.LedgerPath != "" {
+		g.deep, err = openDeep(b.LedgerPath, b.Epoch)
+		if err != nil {
+			return err
+		}
+		g.deep.resident = b.Resident
+		defer g.deep.store.Close()
+	}
 	defer g.transport.CloseIdleConnections()
 	defer g.upstream.CloseIdleConnections()
 	quiet := log.New(io.Discard, "", 0)
 	admin := &http.Server{
 		Handler: http.HandlerFunc(g.admin), ErrorLog: quiet, DisableGeneralOptionsHandler: true,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
-		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 16384,
+		IdleTimeout: 10 * time.Second, MaxHeaderBytes: maxPlanHeader + 16384,
 	}
 	ingress := &http.Server{
 		Handler: g, ErrorLog: quiet, DisableGeneralOptionsHandler: true,
@@ -231,7 +283,14 @@ func run(ctx context.Context, stdin io.Reader) error {
 	failed := make(chan error, 2)
 	go func() { failed <- admin.Serve(local) }()
 	defer admin.Close()
-	if err := b.handshake(startup, "http://"+local.Addr().String(), public.Addr().String()); err != nil {
+	if b.Resident {
+		if g.deep == nil {
+			return errors.New("resident requires direct ledger")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"admin": "http://" + local.Addr().String()}); err != nil {
+			return err
+		}
+	} else if err := b.handshake(startup, "http://"+local.Addr().String(), public.Addr().String()); err != nil {
 		return err
 	}
 	cancel()
@@ -267,7 +326,13 @@ func run(ctx context.Context, stdin io.Reader) error {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Stdin); err != nil {
+	start := run
+	if len(os.Args) >= 2 && os.Args[1] == "--autonomous" {
+		start = autonomous
+	} else if len(os.Args) == 2 && os.Args[1] == "--standalone" {
+		start = standalone
+	}
+	if err := start(ctx, os.Stdin); err != nil {
 		log.Fatal(err)
 	}
 }

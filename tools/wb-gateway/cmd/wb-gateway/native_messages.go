@@ -321,8 +321,12 @@ func (a *msgAggregate) message(model string, usage msgObject) msgObject {
 	if a.thinking.Len() > 0 {
 		content = append(content, msgObject{"type": "thinking", "thinking": a.thinking.String()})
 	}
-	if a.text.Len() > 0 {
-		content = append(content, msgObject{"type": "text", "text": a.text.String()})
+	text := recoverPrintedCalls(a.text.String(), a.tools)
+	if text != a.text.String() {
+		a.finish = "tool_calls"
+	}
+	if text != "" {
+		content = append(content, msgObject{"type": "text", "text": text})
 	}
 	calls := a.tools.ordered(a.finish)
 	for _, v := range calls {

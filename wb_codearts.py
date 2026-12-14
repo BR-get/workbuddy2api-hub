@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import wb_go_outbound
 import wb_socks5
 
 import wb_settings
@@ -1206,12 +1207,19 @@ def _error_text(raw):
     return raw.decode("utf-8", "replace")[:500]
 
 
+def _open_request(req, timeout, proxy):
+    # Pass the prepared request unchanged. Only the provider decides retries.
+    return wb_go_outbound.urlopen(
+        req, kind="codearts", timeout=timeout, proxy=proxy,
+        fallback=lambda: _opener(proxy).open(req, timeout=timeout))
+
+
 def _http(method, url, headers=None, body=None, timeout=30.0, proxy=""):
     """发一个普通 HTTP 请求，返回 (status, raw_bytes)。"""
     req = urllib.request.Request(url, data=body, headers=headers or {},
                                  method=method)
     try:
-        with _opener(proxy).open(req, timeout=timeout) as resp:
+        with _open_request(req, timeout, proxy) as resp:
             return resp.status, resp.read(ERROR_BODY_MAX * 4)
     except urllib.error.HTTPError as exc:
         try:
@@ -2786,7 +2794,7 @@ def _client_chat(acct, body, session_key):
         req = urllib.request.Request(SNAP_HOST + EP_CHAT, data=raw,
                                      headers=headers, method="POST")
         try:
-            resp = _opener(acct.proxy).open(req, timeout=timeout)
+            resp = _open_request(req, timeout, acct.proxy)
         except urllib.error.HTTPError as exc:
             try:
                 err = exc.read(ERROR_BODY_MAX)

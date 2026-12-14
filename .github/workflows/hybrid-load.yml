@@ -49,8 +49,8 @@ jobs:
             python tests/hybrid/bench.py --engines go --profile soak --seconds 7200 \
               --concurrency 10 --out "$out"
           else
-            engines=baseline,python,passthrough,go
-            # A full four-way 60s-stream run exceeds a single runner's time
+            engines=baseline,python,go
+            # A full three-way 60s-stream run exceeds a single runner's time
             # limit. Collect the frozen long-stream cancellation baseline here.
             if [[ "$PROFILE" == long ]]; then engines=baseline; fi
             python tests/hybrid/bench.py --engines "$engines" --preset standard \

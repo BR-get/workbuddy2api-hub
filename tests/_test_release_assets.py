@@ -371,7 +371,19 @@ class RuntimeTrimTests(unittest.TestCase):
         for path in glob.glob(os.path.join(ROOT, "wb_*.py")):
             with open(path, encoding="utf-8") as fh:
                 tree = ast.parse(fh.read())
+            # Only the non-Windows/non-Linux peer verifier uses optional psutil.
+            # Keep rejecting unguarded imports in the Windows app.
+            optional = set()
+            if os.path.basename(path) == "wb_gateway_selftest.py":
+                guard = ast.dump(ast.parse('sys.platform not in ("win32", "linux")', mode="eval").body)
+                for branch in ast.walk(tree):
+                    if isinstance(branch, ast.If) and ast.dump(branch.test) == guard:
+                        optional.update(item for stmt in branch.body for item in ast.walk(stmt)
+                                        if isinstance(item, ast.Import)
+                                        and [alias.name for alias in item.names] == ["psutil"])
             for node in ast.walk(tree):
+                if node in optional:
+                    continue
                 if isinstance(node, ast.Import):
                     imported.update(a.name.split(".")[0] for a in node.names)
                 elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:

@@ -5,17 +5,24 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import wb_data_backup as backup
 import wb_ledger
+from wb_gateway_control import GatewayControl
+
+if __package__:
+    from . import test_native_leases
+else:
+    import test_native_leases
 
 ROW = dict(at=1700000000, realm="cn", model="mock", account="mock-account", key="mock-id",
            outcome="completed", prompt_tokens=5, completion_tokens=2, reasoning_tokens=1,
@@ -233,6 +240,149 @@ class SettlementTests(unittest.TestCase):
         self.assertEqual(db.hybrid_commit("full", "e", "d", ROW), "conflict")
         self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=1))
 
+    @unittest.skipUnless(os.name == "nt", "Windows file read-only attribute")
+    def test_t022_readonly_file_after_intent(self):
+        db = self.db
+        db.hybrid_recover("old")
+        self.assertTrue(db.hybrid_begin("r", "old"))
+        # Close the existing writable handle before changing the file attribute.
+        # Recovering the same epoch leaves its durable intent pending.
+        db.hybrid_recover("old")
+        path = Path(db.file)
+        mode = path.stat().st_mode
+        try:
+            path.chmod(stat.S_IREAD)
+            self.assertTrue(path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            with self.assertRaises(sqlite3.OperationalError) as fault:
+                db.hybrid_commit("r", "old", "d", ROW)
+            self.assertEqual(fault.exception.sqlite_errorcode & 255, sqlite3.SQLITE_READONLY)
+            self.assertIsNone(db._hybrid_writer)
+            with self.assertLogs("wb_ledger", "ERROR"), self.assertRaises(sqlite3.OperationalError):
+                db.hybrid_begin("later", "old")
+            with self.assertRaises(sqlite3.OperationalError):
+                db.hybrid_unresolved("r", "old")
+        finally:
+            path.chmod(mode)
+        self.assertIsNone(db.hybrid_check("r", "d"))
+        self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+        db.hybrid_recover("new")
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=1))
+        self.assertEqual(db.hybrid_commit("r", "old", "d", ROW), "conflict")
+        self.verify(db, 0)
+
+    def test_t022_ignored_writes(self):
+        # SQLite RAISE(IGNORE) skips one statement without raising an exception.
+        # A missing intent/event/rollup/marker must still abort the transaction.
+        db = self.db
+        for table, action in (("extra", "INSERT"), ("events", "INSERT"),
+                              ("account_totals", "INSERT"), ("metadata", "INSERT"),
+                              ("extra", "UPDATE")):
+            rid = action + table
+            begin = rid == "INSERTextra"
+            if not begin:
+                self.assertTrue(db.hybrid_begin(rid, "e"))
+            with db.connect(True) as cx:
+                cx.execute(f"CREATE TRIGGER skip BEFORE {action} ON {table} "
+                           "BEGIN SELECT RAISE(IGNORE); END")
+            try:
+                with self.subTest(statement=rid), self.assertRaises(sqlite3.IntegrityError):
+                    if begin:
+                        db.hybrid_begin(rid, "e")
+                    else:
+                        db.hybrid_commit(rid, "e", "d", ROW)
+            finally:
+                with db.connect(True) as cx:
+                    cx.execute("DROP TRIGGER skip")
+            self.assertIsNone(db.hybrid_check(rid, "d"))
+            self.verify(db, 0)
+            if not begin:
+                db.hybrid_unresolved(rid, "e")
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=4))
+
+    def test_t022_incomplete_recovery_stays_fenced(self):
+        db = self.db
+        db.hybrid_recover("old")
+        self.assertTrue(db.hybrid_begin("r", "old"))
+        with db.connect(True) as cx:
+            cx.execute("""CREATE TRIGGER skip BEFORE UPDATE ON extra
+                          WHEN NEW.name='hybrid_unresolved' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.hybrid_unresolved("r", "old")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.hybrid_recover("new")
+        with self.assertLogs("wb_ledger", "ERROR"), self.assertRaises(sqlite3.OperationalError):
+            db.hybrid_begin("late", "new")
+        self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+        with db.connect(True) as cx:
+            epoch, = cx.execute("SELECT data FROM extra WHERE name='hybrid_epoch'").fetchone()
+            self.assertEqual(json.loads(epoch), "old")
+            cx.execute("DROP TRIGGER skip")
+        db.hybrid_recover("new")
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=1))
+        self.verify(db, 0)
+
+    def test_m7_shutdown_quarantines_only_unsettled_intents(self):
+        db = self.db
+        owner = db.hybrid_recover("e", restart=True)
+        for rid in ("done", "lost", "orphan"):
+            self.assertTrue(db.hybrid_begin(rid, "e"))
+        self.assertEqual(db.hybrid_commit("done", "e", "digest", ROW), "committed")
+        self.assertEqual(db.hybrid_close(owner), 2)
+        self.assertEqual(db.hybrid_close(owner), 0)
+        self.assertIsNone(db._hybrid_writer)
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=2))
+        self.assertEqual(db.hybrid_check("done", "digest"), "already_committed")
+        db.hybrid_recover("next", restart=True)
+        self.assertEqual(db.hybrid_commit("lost", "e", "d", ROW), "conflict")
+        self.verify(db, 1)
+
+    def test_m7_failed_shutdown_recovers_same_epoch_orphan(self):
+        db = self.db
+        owner = db.hybrid_recover("e", restart=True)
+        self.assertTrue(db.hybrid_begin("lost", "e"))
+        with db.connect(True) as cx:
+            cx.execute("""CREATE TRIGGER fail BEFORE UPDATE ON extra
+                          WHEN NEW.name='hybrid_unresolved' BEGIN SELECT RAISE(ABORT,'fault'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.hybrid_close(owner)
+        self.assertIsNone(db._hybrid_writer)
+        self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+        with db.connect(True) as cx:
+            cx.execute("DROP TRIGGER fail")
+        replacement = db.hybrid_recover("e", restart=True)
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=1))
+        self.assertEqual(db.hybrid_close(owner), 0)
+        self.assertEqual(db.hybrid_commit("lost", "e", "d", ROW), "conflict")
+        db.hybrid_close(replacement)
+        self.verify(db, 0)
+
+    def test_t023_terminal_outcomes(self):
+        db = self.db
+        self.assertTrue(db.hybrid_begin("unknown", "e"))
+        for fields in (dict(outcome="unresolved"), dict(outcome=None), dict(outcome="unknown"),
+                       dict(error=True), dict(status=503)):
+            with self.subTest(fields=fields):
+                self.assertEqual(db.hybrid_commit("unknown", "e", "d", dict(ROW, **fields)),
+                                 "conflict")
+        self.assertIsNone(db.hybrid_check("unknown", "d"))
+        db.hybrid_unresolved("unknown", "e")
+        self.assertEqual(db.hybrid_commit("unknown", "e", "d", ROW), "conflict")
+        self.verify(db, 0)
+        for outcome in ("failed", "client_aborted", "upstream_aborted"):
+            self.assertTrue(db.hybrid_begin(outcome, "e"))
+            row = dict(ROW, outcome=outcome)
+            self.assertEqual(db.hybrid_commit(outcome, "e", "d", row), "committed")
+            self.assertNotIn("error", row)
+        with db.connect() as cx:
+            self.assertEqual(cx.execute("SELECT count(*) FROM account_totals").fetchone(), (0,))
+            state = wb_ledger._verify(cx)
+            self.assertEqual((state["requests"], state["tokens"]), (3, 21))
+            self.assertAlmostEqual(state["credit"], 3 * ROW["credit"], places=12)
+            for outcome, raw in cx.execute("SELECT outcome,raw FROM events"):
+                row = json.loads(raw)
+                self.assertTrue(row["error"])
+                self.assertEqual((row["request_id"], row["outcome"]), (outcome, outcome))
+
     def test_collision_never_overwrites_another_request(self):
         db = self.db
         with patch.object(wb_ledger.hashlib, "sha256") as hashed:
@@ -311,6 +461,116 @@ db.hybrid_commit('lost', 'old', 'd', json.loads(sys.argv[2]))
         self.assertEqual(restored.hybrid_commit("first", "next", "d", ROW), "already_committed")
         self.assertEqual(restored.hybrid_check("second", "different"), "conflict")
         self.verify(restored, 3)
+
+
+class SettlementFaults(unittest.TestCase):
+    """Exercise real lease/control code with the synthetic admission fixture."""
+
+    def fixture(self):
+        case = test_native_leases.NativeLeases()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        return case
+
+    def test_t022_readonly_admission(self):
+        case = self.fixture()
+        db = case.db
+
+        def readonly(**kwargs):
+            return sqlite3.connect(Path(db.file).as_uri() + "?mode=ro", uri=True, **kwargs)
+
+        # mode=ro works even as administrator and on filesystems ignoring chmod.
+        with patch.object(db, "connection", readonly), self.assertLogs("wb_ledger", "ERROR") as logs:
+            with self.assertRaises(sqlite3.OperationalError) as fault:
+                db.hybrid_begin("probe", "first")
+            self.assertEqual(fault.exception.sqlite_errorcode & 255, sqlite3.SQLITE_READONLY)
+            code, reply = case.control.rpc("prepare", case.request)
+            self.assertEqual((code, reply["decision"], reply["status"]), (200, "reject", 503))
+            self.assertNotIn("upstream", reply)
+            self.assertFalse(case.control.live)
+            case.proxy.account_slot_release.assert_called_once_with(case.account)
+            self.assertIsNone(db._hybrid_writer)
+        self.assertEqual([r.getMessage() for r in logs.records],
+                         ["Hybrid ledger admission failed (SQLITE_READONLY)"])
+        self.assertEqual(db.hybrid_counts(), dict(pending=0, unresolved=0))
+        self.assertEqual(case.rows(), [])
+
+    def test_t022_readonly_after_prepare(self):
+        case = self.fixture()
+        case.prepare()
+        db = case.db
+        # Transition the actual cached writer to read-only after durable intent.
+        db._hybrid_writer.execute("PRAGMA query_only=ON")
+        control = GatewayControl(case.proxy, "first", ["chat"], ipc_token="fixture")
+        control.native = case.control
+        handler = Mock(headers={"X-WB-Internal-Token": "fixture", "X-WB-Internal-Epoch": "first"})
+        handler._payload_or_error.return_value = case.finish
+        control.handle("POST", "/_internal/gateway/finish", handler)
+        handler._json.assert_not_called()
+        self.assertEqual(handler._error.call_args.args[0], 503)
+        case.proxy.log.assert_called_once_with("hybrid finish failed (OperationalError)", level="ERROR")
+        self.assertIsNone(db._hybrid_writer)
+        self.assertTrue(case.control.blocked)
+        _, rejected = case.control.rpc("prepare", dict(case.request, request_id="later"))
+        self.assertEqual((rejected["decision"], rejected["status"]), ("reject", 503))
+        case.proxy.admitted.assert_called_once()
+        self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+        self.assertIsNone(db.hybrid_check("req", "digest"))
+        self.assertEqual(case.rows(), [])
+        case.account.note_success.assert_not_called()
+        case.control.close()
+        replacement = case.start_control("next")
+        self.assertTrue(replacement.blocked)
+        case.assert_unknown()
+        self.assertEqual(replacement.rpc("finish", case.finish)[0], 409)
+
+    def test_t023_abort_and_failure_replays(self):
+        for outcome, status, known in (("client_aborted", 499, False), ("client_aborted", 499, True),
+                                       ("upstream_aborted", 502, True), ("failed", 429, False)):
+            with self.subTest(outcome=outcome, known=known):
+                case = self.fixture()
+                case.prepare()
+                msg = dict(case.finish, outcome=outcome, status=status,
+                           usage=case.finish["usage"] if known else None)
+                for expected in ("committed", "already_committed"):
+                    code, reply = case.control.rpc("finish", msg)
+                    self.assertEqual((code, reply["status"]), (200, expected))
+                self.assertEqual(case.control.rpc("finish", case.finish)[0], 409)
+                self.assertEqual(case.control.rpc("cancel", case.identity)[0], 200)
+                case.assert_released()
+                case.account.note_success.assert_not_called()
+                case.proxy.reset_switch_counter.assert_not_called()
+                case.proxy._after_usage_commit.assert_called_once()
+                row, = case.rows()
+                self.assertEqual((row["outcome"], row["status"], row["error"], row["gateway_event_id"]),
+                                 (outcome, status, True, "req:0"))
+                if known:
+                    case.account.consume_credit.assert_called_once_with(0.125)
+                else:
+                    case.account.consume_credit.assert_not_called()
+                    self.assertTrue(row["usage_missing"])
+                with case.db.connect() as cx:
+                    state = wb_ledger._verify(cx)
+                    self.assertEqual((state["requests"], state["tokens"], state["credit"]),
+                                     (1, 7, 0.125) if known else (1, 0, 0))
+                    self.assertEqual(cx.execute("SELECT count(*) FROM account_totals").fetchone(), (0,))
+                self.assertEqual(case.db.hybrid_counts(), dict(pending=0, unresolved=0))
+
+    def test_t023_unknown_rejects_late_success(self):
+        case = self.fixture()
+        case.prepare()
+        msg = dict(case.finish, outcome="unresolved", status=503, usage=None)
+        code, reply = case.control.rpc("finish", msg)
+        self.assertEqual((code, reply["status"]), (200, "unresolved"))
+        case.assert_released()
+        for late in (msg, case.finish):
+            self.assertEqual(case.control.rpc("finish", late)[0], 409)
+        self.assertTrue(case.control.blocked)
+        case.assert_unknown()
+        case.account.note_success.assert_not_called()
+        case.control.close()
+        case.start_control("next")
+        case.assert_unknown()
 
 
 if __name__ == "__main__":

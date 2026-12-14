@@ -108,8 +108,8 @@ class MatrixTests(unittest.TestCase):
         native = dict(active_engine="go", generation=1, hits={"native": {"chat": 5}})
         delegated = dict(active_engine="go", generation=1, hits={"native": {"chat": 4}, "delegate": {"chat": 1}})
         self.assertFalse(_path_diffs("go", case, before, native))
-        self.assertFalse(_path_diffs("passthrough", case, before, delegated))
-        self.assertTrue(_path_diffs("passthrough", case, before, native))
+        self.assertFalse(_path_diffs("go", dict(case, expect_route_kind="delegate"), before, delegated))
+        self.assertTrue(_path_diffs("go", dict(case, expect_route_kind="delegate"), before, native))
         for wrong in (before, delegated, dict(native, active_engine="python"),
                       dict(native, hits=None), {}, None):
             self.assertTrue(_path_diffs("go", case, before, wrong))

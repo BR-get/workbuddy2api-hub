@@ -44,6 +44,18 @@ class ControlTests(unittest.TestCase):
     def ready(self):
         return self.rpc.handle("POST", "/_internal/gateway/ready", self.req)
 
+    def test_monitoring_uses_bounded_public_counters(self):
+        raw = dict(ipc_calls=4, connections_reused=3, admin_url="private",
+                   fallback_reasons={"other_route": 5, "private": 999},
+                   transport_errors={"native_idle_timeout": 1})
+        metrics = control._metrics(raw)
+        self.assertNotIn("private", repr(metrics))
+        self.assertEqual(metrics["fallback_reasons"], {"other_route": 5})
+        self.assertEqual(metrics["connections_reused"], 3)
+        for bad in (-1, 2**64, 0.1, True, "7"):
+            with self.assertRaises(ValueError):
+                control._metrics(dict(raw, ipc_calls=bad))
+
     def test_handshake(self):
         for key, value in [("epoch", None), ("epoch", "old"), ("protocol_major", 0),
                            ("version", "stale"), ("admin_url", "https://example.invalid")]:
@@ -80,6 +92,35 @@ class ControlTests(unittest.TestCase):
         with patch.object(proxy, "_HYBRID_SUPERVISOR", sup):
             self.assertEqual(proxy.Handler._public_address(obj), ("0.0.0.0", 8788))
 
+    def test_outbound_compatibility_gate(self):
+        self.rpc.native = Mock()
+        self.rpc.native_routes = ["chat"]
+        self.req.payload["capabilities"] = ["native_chat"]
+        self.assertEqual(self.ready(), 409)
+        self.req.payload["capabilities"].append("outbound_v1")
+        self.assertEqual(self.ready(), 200)
+
+    def test_legacy_routes_and_binary_discovery(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {}, clear=True):
+            args = SimpleNamespace(gateway_engine=None)
+            self.assertEqual(supervisor.resolve_native_routes(args, d), [])
+            args.gateway_engine = "go"
+            self.assertEqual(supervisor.resolve_native_routes(args, d), ["chat", "responses", "messages"])
+            os.environ["WB_GATEWAY_NATIVE_ROUTES"] = ""
+            self.assertEqual(supervisor.resolve_native_routes(args, d), [])
+            args.gateway_native_routes = "messages,chat,chat"
+            self.assertEqual(supervisor.resolve_native_routes(args, d), ["chat", "messages"])
+            os.mkdir(os.path.join(d, "bin"))
+            for system, machine, name in (("Windows", "AMD64", "windows-amd64.exe"),
+                                          ("Linux", "aarch64", "linux-arm64"),
+                                          ("Darwin", "x86_64", "darwin-amd64")):
+                path = os.path.join(d, "bin", "wb-gateway-" + name)
+                with open(path, "wb") as out:
+                    out.write(b"fixture")
+                with patch.object(supervisor.platform, "system", return_value=system), \
+                        patch.object(supervisor.platform, "machine", return_value=machine):
+                    self.assertEqual(supervisor.locate_gateway_binary(d), path)
+
     def test_engine_precedence(self):
         args = SimpleNamespace(gateway_engine=None)
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {}, clear=True):
@@ -94,8 +135,8 @@ class ControlTests(unittest.TestCase):
         module.__file__ = proxy.__file__
         module.USAGE_BOARD = module.USAGE_DB = None
         module._USAGE_DB_LOCK = threading.Lock()
-        args = SimpleNamespace(gateway_native_routes="")
-        with patch.dict(os.environ, {"WB_GATEWAY_BIN": "does-not-exist.invalid",
+        args = SimpleNamespace(gateway_native_routes="chat")
+        with patch("wb_ledger.store", return_value=Mock()), patch.dict(os.environ, {"WB_GATEWAY_BIN": "does-not-exist.invalid",
                                      "WB_GATEWAY_FALLBACK_PYTHON": "0"}):
             with self.assertRaises(SystemExit), patch("builtins.print"):
                 supervisor.serve_hybrid(args, module)

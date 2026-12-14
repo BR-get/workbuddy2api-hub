@@ -2518,6 +2518,108 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
   var ATTRS = ['title', 'placeholder', 'aria-label', 'data-label', 'alt'];
   var SKIP = {SCRIPT: 1, STYLE: 1, TEXTAREA: 1, NOSCRIPT: 1};
   var DICT = {
+    "网关内核": "Gateway engine",
+    "切换内核，查看进程、请求去向与结算状态。": "Switch engines and monitor processes, routing and settlements.",
+    "7 个分组 · 43 项": "7 groups · 43 settings",
+    "当前运行": "Running",
+    "已保存": "Saved",
+    "用量账本": "Usage ledger",
+    "运行时长": "Uptime",
+    "选择内核": "Select engine",
+    "Python 经典": "Python classic",
+    "其他入口": "Other routes",
+    "SETTINGS / 当前分组": "SETTINGS / Current group",
+    "常规与安全": "General & security",
+    "集成与限额": "Integrations & limits",
+    "网络与伪装": "Network & identity",
+    "模型与路由": "Models & routing",
+    "限流与稳定": "Rate limits & stability",
+    "系统与维护": "System & maintenance",
+    "Go 处理已启用的原生路由，其他请求仍由 Python 处理。需 SQLite 主账本。": "Go handles enabled native routes. Python handles the rest. Requires a SQLite ledger.",
+    "未启用原生协议": "No native protocols enabled",
+    "横向滑动查看更多列": "Swipe horizontally for more columns",
+    "原生路由状态": "Native routing",
+    "原生已开启": "Enabled",
+    "原生未开启": "Disabled",
+    "最近一分钟请求": "Requests in the last minute",
+    "最近一分钟 Token": "Tokens in the last minute",
+    "Python 在途请求": "Python in flight",
+    "结算失败": "Settlement failures",
+    "Go 协程": "Goroutines",
+    "原生尝试次数": "Native attempts",
+    "IPC 调用": "IPC calls",
+    "最长 IPC 耗时": "Peak IPC time",
+    "Go 上游转发": "Go upstream forwarding",
+    "供应商与媒体请求": "Provider and media requests",
+    "转发中": "In progress",
+    "累计转发": "Total calls",
+    "旧版兼容模式已移除，当前使用 Python。如需启用 Go，请选择 Go 原生。": "Compatibility mode was retired. Python is active. Select Go native to opt in.",
+    "平均授权与调度": "Mean authorization & scheduling",
+    "平均结算": "Mean settlement",
+    "转发错误": "Forwarding errors",
+    "未提供的指标显示为 —。": "Unavailable metrics are shown as —.",
+    "Go 原生": "Go native",
+    "Go 原生 · 实验性": "Go native · Experimental",
+    "沿用完整 Python 处理流程，默认模式。": "Default mode. Python handles all requests.",
+    "Go 异常退出时自动切回 Python，不重放已发出的请求": "Switch to Python if Go exits unexpectedly. Sent requests are never replayed.",
+    "仅保存": "Save only",
+    "保存并切换": "Save and switch",
+    "保存并重启内核": "Save and restart engine",
+    "运行监控": "Runtime metrics",
+    "每 5 秒刷新": "Updates every 5 seconds",
+    "进程": "Process",
+    "内存": "Memory",
+    "线程": "Threads",
+    "TCP 连接": "TCP connections",
+    "请求去向": "Request routing",
+    "本次内核启动以来": "Since engine startup",
+    "协议": "Protocol",
+    "Python 处理": "Python",
+    "入口拒绝": "Rejected",
+    "原生占比": "Native share",
+    "原生占比按已处理请求计算，不含入口拒绝。连接复用包含兼容转发与原生出站。": "Native share excludes rejected requests. Connection reuse includes forwarding and native traffic.",
+    "未检测到 Go 内核，请先安装与本版本匹配的网关程序。": "Install a matching Go gateway to enable Go native.",
+    "原生模式需要 SQLite 主账本。请先在系统与维护中转换用量数据。": "Native mode requires SQLite. Convert usage data under System and maintenance first.",
+    "启动参数或环境变量已指定内核，请在启动配置中修改。": "Startup arguments or environment variables control engine selection. Update the launch configuration.",
+    "设置已变更，请刷新后重试。": "Settings changed. Refresh and try again.",
+    "Go 启动失败或异常退出，已切回 Python。请查看运行日志。": "Go failed to start or exited unexpectedly. Python is active. Check the logs.",
+    "等待超过 30 秒，已取消切换。现有请求继续运行。": "Switch cancelled after 30 seconds. Existing requests are still running.",
+    "存在未决账单，请先核对账本。新的原生请求已暂停。": "Unresolved settlements need review. New native requests are paused.",
+    "未启用原生路由": "Native route disabled",
+    "其他兼容入口": "Other routes",
+    "请求格式": "Request format",
+    "兼容子路径": "Compatibility path",
+    "内容类型": "Content type",
+    "请求头": "Headers",
+    "JSON 格式": "JSON format",
+    "请求编号": "Request ID",
+    "控制帧过大": "Frame too large",
+    "Python 兼容策略": "Python policy",
+    "结算异常，原生请求已暂停。请检查数据库和运行日志。": "Settlement failed. Native requests are paused. Check the database and logs.",
+    "已保存的配置与当前运行内核不同。": "Saved settings differ from the running engine.",
+    "自动回退由环境变量控制。": "Automatic fallback is set by an environment variable.",
+    "连接异常": "Disconnected",
+    "结算异常": "Settlement error",
+    "运行中": "Running",
+    "修改尚未保存": "Unsaved changes",
+    "切换时最多等待 30 秒，让在途请求完成。": "Switching waits up to 30 seconds for active requests to finish.",
+    "对话并发": "Active chats",
+    "等待转发": "Queued",
+    "Go 独立结算": "Go direct settlements",
+    "待结算": "Pending",
+    "未决账单": "Unresolved",
+    "CPU 按单核计算": "CPU per core",
+    "在途请求": "In flight",
+    "平均 IPC 耗时": "Mean IPC time",
+    "连接复用率": "Connection reuse",
+    "IPC 异常": "IPC errors",
+    "传输异常": "Transport error",
+    "暂时无法读取内核状态，请刷新重试。": "Cannot read engine status. Refresh to retry.",
+    "确定重启网关内核？切换期间暂不接收新请求，超时后保留当前内核。": "Restart the gateway engine? New requests will pause during the switch. If draining times out, the current engine stays active.",
+    "切换中": "Switching",
+    "正在等待在途请求完成，切换后将自动重新连接。": "Waiting for active requests to finish. The panel will reconnect automatically.",
+    "内核配置已保存": "Engine settings saved",
+    "保存失败，请刷新后重试。": "Save failed. Refresh and retry.",
     "恢复旧版备份时同时转换为 SQLite？": "Convert this older backup to SQLite during restore?",
     "重启后将替换当前数据，登录时可能需要备份中的面板密码。转换会先在临时目录校验，失败时保留当前数据。": "Restarting will replace current data. You may need the panel password from the backup. Conversion is verified in a temporary directory before replacement.",
     "选择转换后，历史请求、Token 和积分将存入 SQLite，后续不再写入 JSONL。账号和系统配置保留 JSON 格式。": "Historical requests, tokens and credits will move to SQLite. New usage will only be written there. Accounts and settings stay in JSON.",
@@ -4549,6 +4651,106 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '小浣熊禁用总览': 'Raccoon disabled overview'
   };
   var HANT_PHRASES = {
+    "网关内核": "閘道核心",
+    "切换内核，查看进程、请求去向与结算状态。": "切換核心，查看行程、請求去向與結算狀態。",
+    "7 个分组 · 43 项": "7 個群組 · 43 項",
+    "当前运行": "目前執行",
+    "用量账本": "用量帳本",
+    "运行时长": "運行時間",
+    "选择内核": "選擇核心",
+    "Python 经典": "Python 經典",
+    "其他入口": "其他入口",
+    "SETTINGS / 当前分组": "SETTINGS / 目前群組",
+    "常规与安全": "一般與安全",
+    "集成与限额": "整合與限額",
+    "网络与伪装": "網路與偽裝",
+    "模型与路由": "模型與路由",
+    "限流与稳定": "限流與穩定",
+    "系统与维护": "系統與維護",
+    "Go 处理已启用的原生路由，其他请求仍由 Python 处理。需 SQLite 主账本。": "Go 處理已啟用的原生路由，其他請求仍由 Python 處理。需要 SQLite 主帳本。",
+    "未启用原生协议": "未啟用原生協定",
+    "横向滑动查看更多列": "橫向滑動查看更多欄位",
+    "原生路由状态": "原生路由狀態",
+    "原生已开启": "原生已開啟",
+    "原生未开启": "原生未開啟",
+    "最近一分钟请求": "最近一分鐘請求",
+    "最近一分钟 Token": "最近一分鐘 Token",
+    "Python 在途请求": "Python 處理中請求",
+    "结算失败": "結算失敗",
+    "Go 协程": "Go 協程",
+    "原生尝试次数": "原生嘗試次數",
+    "IPC 调用": "IPC 呼叫",
+    "最长 IPC 耗时": "最長 IPC 耗時",
+    "Go 上游转发": "Go 上游轉送",
+    "供应商与媒体请求": "供應商與媒體請求",
+    "转发中": "轉送中",
+    "累计转发": "累計轉送",
+    "旧版兼容模式已移除，当前使用 Python。如需启用 Go，请选择 Go 原生。": "舊版相容模式已移除，目前使用 Python。如需啟用 Go，請選擇 Go 原生。",
+    "平均授权与调度": "平均授權與排程",
+    "平均结算": "平均結算",
+    "转发错误": "轉送錯誤",
+    "未提供的指标显示为 —。": "未提供的指標顯示為 —。",
+    "Go 原生": "Go 原生",
+    "Go 原生 · 实验性": "Go 原生 · 實驗性",
+    "沿用完整 Python 处理流程，默认模式。": "沿用完整 Python 處理流程，預設模式。",
+    "Go 异常退出时自动切回 Python，不重放已发出的请求": "Go 意外結束時自動切回 Python，不重送已發出的請求",
+    "仅保存": "僅儲存",
+    "保存并切换": "儲存並切換",
+    "保存并重启内核": "儲存並重啟核心",
+    "运行监控": "執行監控",
+    "每 5 秒刷新": "每 5 秒重新整理",
+    "进程": "行程",
+    "内存": "記憶體",
+    "线程": "執行緒",
+    "TCP 连接": "TCP 連線",
+    "请求去向": "請求去向",
+    "本次内核启动以来": "本次核心啟動以來",
+    "协议": "協定",
+    "Python 处理": "Python 處理",
+    "入口拒绝": "入口拒絕",
+    "原生占比": "原生佔比",
+    "原生占比按已处理请求计算，不含入口拒绝。连接复用包含兼容转发与原生出站。": "原生佔比不含入口拒絕的請求。連線重用包含相容轉送與原生連線。",
+    "未检测到 Go 内核，请先安装与本版本匹配的网关程序。": "未偵測到 Go 核心，請先安裝相符版本的閘道程式。",
+    "原生模式需要 SQLite 主账本。请先在系统与维护中转换用量数据。": "原生模式需要 SQLite 主帳本。請先在系統與維護中轉換用量資料。",
+    "启动参数或环境变量已指定内核，请在启动配置中修改。": "啟動參數或環境變數已指定核心，請在啟動設定中修改。",
+    "设置已变更，请刷新后重试。": "設定已變更，請重新整理後再試。",
+    "Go 启动失败或异常退出，已切回 Python。请查看运行日志。": "Go 啟動失敗或意外結束，已切回 Python。請查看執行日誌。",
+    "等待超过 30 秒，已取消切换。现有请求继续运行。": "等待超過 30 秒，已取消切換。現有請求繼續執行。",
+    "存在未决账单，请先核对账本。新的原生请求已暂停。": "存在未決帳單，請先核對帳本。新的原生請求已暫停。",
+    "未启用原生路由": "未啟用原生路由",
+    "其他兼容入口": "其他相容入口",
+    "请求格式": "請求格式",
+    "兼容子路径": "相容子路徑",
+    "内容类型": "內容類型",
+    "请求头": "請求標頭",
+    "JSON 格式": "JSON 格式",
+    "请求编号": "請求編號",
+    "控制帧过大": "控制訊框過大",
+    "Python 兼容策略": "Python 相容策略",
+    "结算异常，原生请求已暂停。请检查数据库和运行日志。": "結算異常，原生請求已暫停。請檢查資料庫和日誌。",
+    "已保存的配置与当前运行内核不同。": "已儲存的設定與目前執行的核心不同。",
+    "自动回退由环境变量控制。": "自動回退由環境變數控制。",
+    "连接异常": "連線異常",
+    "结算异常": "結算異常",
+    "修改尚未保存": "修改尚未儲存",
+    "切换时最多等待 30 秒，让在途请求完成。": "切換時最多等待 30 秒，讓處理中的請求完成。",
+    "对话并发": "對話並行數",
+    "等待转发": "等待轉送",
+    "Go 独立结算": "Go 獨立結算",
+    "待结算": "待結算",
+    "未决账单": "未決帳單",
+    "CPU 按单核计算": "CPU 以單核計算",
+    "在途请求": "處理中請求",
+    "平均 IPC 耗时": "平均 IPC 耗時",
+    "连接复用率": "連線重用率",
+    "IPC 异常": "IPC 異常",
+    "传输异常": "傳輸異常",
+    "暂时无法读取内核状态，请刷新重试。": "暫時無法讀取核心狀態，請重新整理後再試。",
+    "确定重启网关内核？切换期间暂不接收新请求，超时后保留当前内核。": "確定重啟閘道核心？切換時暫不接收新請求，逾時後保留目前核心。",
+    "切换中": "切換中",
+    "正在等待在途请求完成，切换后将自动重新连接。": "正在等候請求完成，切換後將自動重新連線。",
+    "内核配置已保存": "核心設定已儲存",
+    "保存失败，请刷新后重试。": "儲存失敗，請重新整理後再試。",
     "恢复旧版备份时同时转换为 SQLite？": "還原舊版備份時同時轉換為 SQLite？",
     "重启后将替换当前数据，登录时可能需要备份中的面板密码。转换会先在临时目录校验，失败时保留当前数据。": "重啟後將替換目前資料，登入時可能需要備份中的面板密碼。轉換會先在暫存目錄驗證，失敗時保留目前資料。",
     "选择转换后，历史请求、Token 和积分将存入 SQLite，后续不再写入 JSONL。账号和系统配置保留 JSON 格式。": "選擇轉換後，歷史請求、Token 和積分將存入 SQLite，後續不再寫入 JSONL。帳號和系統設定保留 JSON 格式。",
@@ -6374,7 +6576,7 @@ html[data-ui="next"] .next-page-intro p{margin:0;font-size:12px;color:var(--dim)
 html[data-ui="next"] #pageOverview > div:first-child,
 html[data-ui="next"] #pageTasks > div:first-child,
 html[data-ui="next"] #pageAgents > div:first-child,
-html[data-ui="next"] #pageSettings > div:first-child,
+html[data-ui="next"] #pageSettings > div:first-child:not(.page-nav-body):not(.next-settings-shell),
 html[data-ui="next"] #accountsHeader > div:first-child{display:none!important}
 /* initPageNav() 会把页面内容包进 .page-nav-body，页头不再是页面 div 的直接子节点。 */
 html[data-ui="next"] #pageTasks .page-nav-body > div[style*="margin-bottom:16px"]:first-of-type,
@@ -10074,6 +10276,10 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
 #columnChoices input{width:16px;height:16px;accent-color:var(--accent)}
 #columnDialog small{display:block;color:var(--dim);margin-top:6px}
 </style>
+<style>
+<!--wb-panel:kernel.css-->
+<!--wb-panel:selftest.css-->
+</style>
 </head>
 <body>
 <header>
@@ -11778,6 +11984,7 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
       <button type="button" class="next-settings-group" data-settings-group="network" data-tone="network" aria-pressed="false" onclick="nextSettingsGroup('network', this)"><span class="next-settings-group-dot" aria-hidden="true"></span><span class="next-settings-group-label">网络与伪装</span><span class="next-settings-group-count">6</span></button>
       <button type="button" class="next-settings-group" data-settings-group="model" data-tone="model" aria-pressed="false" onclick="nextSettingsGroup('model', this)"><span class="next-settings-group-dot" aria-hidden="true"></span><span class="next-settings-group-label">模型与路由</span><span class="next-settings-group-count">12</span></button>
       <button type="button" class="next-settings-group" data-settings-group="stability" data-tone="stability" aria-pressed="false" onclick="nextSettingsGroup('stability', this)"><span class="next-settings-group-dot" aria-hidden="true"></span><span class="next-settings-group-label">限流与稳定</span><span class="next-settings-group-count">9</span></button>
+      <button type="button" class="next-settings-group" data-settings-group="kernel" data-tone="stability" aria-pressed="false" onclick="nextSettingsGroup('kernel', this)"><span class="next-settings-group-dot" aria-hidden="true"></span><span class="next-settings-group-label">网关内核</span><span class="next-settings-group-count">1</span></button>
       <button type="button" class="next-settings-group" data-settings-group="system" data-tone="system" aria-pressed="false" onclick="nextSettingsGroup('system', this)"><span class="next-settings-group-dot" aria-hidden="true"></span><span class="next-settings-group-label">系统与维护</span><span class="next-settings-group-count">7</span></button>
     </div>
     <div class="next-settings-head">
@@ -13263,6 +13470,13 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
           </div>
         </div>
       </section>
+
+      <section id="kernelPanel" data-cat="system" data-settings-group="kernel">
+<!--wb-panel:kernel.html-->
+<!--wb-panel:selftest.html-->
+<!--wb-panel:monitor.html-->
+      </section>
+
 
       <section id="usageDbSection" data-cat="system" data-settings-group="system">
         <div class="tw-section-head">
@@ -25815,6 +26029,7 @@ async function loadSettings(showToast, opts){
       _editing: false,
     }));
     window.API_KEY_ROWS = API_KEY_ROWS;
+    if(window.kernelSelftestKeys) window.kernelSelftestKeys(API_KEY_ROWS, data.api_key_set);
     DELETED_KEY_ROWS = (data.deleted_api_keys || []).map(k => ({
       id: k.id || '',
       name: k.name || '',
@@ -34569,6 +34784,7 @@ if (typeof SORT_DENY_TABLES !== 'undefined' && SORT_DENY_TABLES && SORT_DENY_TAB
       title: '限流与稳定',
       desc: '额度探针、退避、暂停保护、超时与并发控制。'
     },
+    kernel: {title: '网关内核', desc: '切换内核，查看进程、请求去向与结算状态。', tone: 'stability'},
     system: {
       title: '系统与维护',
       desc: '每日活跃、用量聚合、日志、时区、更新与运行信息。'
@@ -36172,13 +36388,14 @@ if (typeof SORT_DENY_TABLES !== 'undefined' && SORT_DENY_TABLES && SORT_DENY_TAB
       desc: '额度探针、退避、暂停保护、超时与并发控制。',
       tone: 'stability'
     },
+    kernel: {title: '网关内核', desc: '切换内核，查看进程、请求去向与结算状态。', tone: 'stability'},
     system: {
       title: '系统与维护',
       desc: '每日活跃、用量聚合、日志、时区、更新与运行信息。',
       tone: 'system'
     }
   };
-  var GROUP_ORDER = ['basic', 'api', 'network', 'model', 'stability', 'system'];
+  var GROUP_ORDER = ['basic', 'api', 'network', 'model', 'stability', 'kernel', 'system'];
   var ALIASES = { automation: 'system' };
   var COMPLEX_KEYS = {
     setPwdState: 1,
@@ -36297,7 +36514,7 @@ if (typeof SORT_DENY_TABLES !== 'undefined' && SORT_DENY_TABLES && SORT_DENY_TAB
     var groups = document.getElementById('nextSettingsGroups');
     var navHead = document.createElement('div');
     navHead.className = 'next-srail-head';
-    navHead.innerHTML = '<span>设置导航</span><small>6 个分组 · 42 项</small>';
+    navHead.innerHTML = '<span>设置导航</span><small>7 个分组 · 43 项</small>';
 
     shell = document.createElement('div');
     shell.className = 'next-settings-shell';
@@ -37375,6 +37592,10 @@ function quickMatches(items, query){
   };
 })();
 
+</script>
+<script>
+<!--wb-panel:selftest.js-->
+<!--wb-panel:kernel.js-->
 </script>
 </body>
 </html>

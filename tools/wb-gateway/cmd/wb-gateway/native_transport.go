@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -65,7 +66,9 @@ func cleanHeaders(h http.Header) {
 
 var errIPCRejected = errors.New("IPC rejected")
 
-func (g *gateway) rpc(ctx context.Context, op string, data []byte, reply any) error {
+func (g *gateway) rpc(ctx context.Context, op string, data []byte, reply any) (rpcErr error) {
+	start := time.Now()
+	defer func() { g.observeRPC(start, rpcErr) }()
 	if len(data) > maxFrame {
 		return errors.New("oversized IPC frame")
 	}
@@ -76,7 +79,7 @@ func (g *gateway) rpc(ctx context.Context, op string, data []byte, reply any) er
 	req.Header.Set(tokenHeader, g.cfg.Token)
 	req.Header.Set(epochHeader, g.cfg.Epoch)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := g.transport.RoundTrip(req)
+	res, err := g.transport.RoundTrip(g.trace(req))
 	if err != nil {
 		return err
 	}
@@ -103,20 +106,20 @@ func (g *gateway) post(ctx context.Context, op string, msg map[string]any, reply
 
 // Only a request that has never been prepared or was explicitly delegated
 // may reach the compatibility proxy. Preserve bytes even on parse failure.
-func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
+func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) string {
 	if r.Method != "POST" || r.ContentLength <= 0 || r.ContentLength > maxFrame ||
 		len(r.TransferEncoding) > 0 || r.Header.Get("Content-Encoding") != "" || r.URL.RawQuery != "" || r.URL.RawPath != "" {
-		return false
+		return "request_shape"
 	}
 	switch strings.TrimPrefix(r.URL.Path, "/v1") {
 	case "/chat/completions", "/responses", "/messages":
 	default:
-		return false
+		return "unsupported_route"
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		m, _, err := mime.ParseMediaType(ct)
 		if err != nil || m != "application/json" {
-			return false
+			return "content_type"
 		}
 	}
 	h := r.Header.Clone()
@@ -124,7 +127,7 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 	headers := map[string]string{"host": r.Host}
 	for k, v := range h {
 		if len(v) != 1 || !utf8.ValidString(v[0]) {
-			return false
+			return "headers"
 		}
 		headers[strings.ToLower(k)] = v[0]
 	}
@@ -133,16 +136,16 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 	if err != nil || int64(len(raw)) != r.ContentLength {
 		g.hit("rejected", key)
 		nativeError(w, key, 400, false, "invalid request body")
-		return true
+		return ""
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var body map[string]any
 	if !utf8.Valid(raw) || json.Unmarshal(raw, &body) != nil || body == nil {
-		return false
+		return "invalid_json"
 	}
 	var id [16]byte
 	if _, err = rand.Read(id[:]); err != nil {
-		return false
+		return "request_id"
 	}
 	rid := "req_" + hex.EncodeToString(id[:])
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -151,7 +154,7 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 		"ts_ms": start.UnixMilli(), "client_ip": ip, "headers": headers, "body": body,
 	})
 	if err != nil || len(frame) > maxFrame {
-		return false
+		return "frame_limit"
 	}
 	ctx, stop := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer stop()
@@ -159,7 +162,7 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 	if err = g.rpc(ctx, "prepare", frame, &p); err == nil {
 		switch p.Decision {
 		case "delegate":
-			return false
+			return "python_delegate"
 		case "reject":
 			if p.Status >= 400 && p.Status <= 599 && len(p.Body) > 0 {
 				g.hit("rejected", key)
@@ -171,13 +174,13 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 				w.Header().Del("Authorization")
 				w.WriteHeader(p.Status)
 				w.Write(p.Body)
-				return true
+				return ""
 			}
 		case "native":
 			if p.LeaseID != "" && p.AttemptID != "" && p.RouteKind == key && (p.RequestID == "" || p.RequestID == rid) {
 				g.hit("native", key)
 				g.runNative(w, r, rid, p, start)
-				return true
+				return ""
 			}
 		}
 	}
@@ -187,7 +190,7 @@ func (g *gateway) tryNative(w streamWriter, r *http.Request, key string) bool {
 	}
 	g.hit("rejected", key)
 	nativeError(w, key, 503, false, "gateway unavailable")
-	return true
+	return ""
 }
 
 func nativeError(w streamWriter, key string, status int, started bool, message string) {
@@ -217,6 +220,22 @@ func nativeError(w streamWriter, key string, status int, started bool, message s
 }
 
 type proxyContextKey struct{}
+
+func withUpstreamProxy(ctx context.Context, raw string) (context.Context, bool) {
+	if raw == "" {
+		return ctx, true
+	}
+	proxy, err := url.Parse(raw)
+	if err != nil || proxy.Hostname() == "" {
+		return ctx, false
+	}
+	switch proxy.Scheme {
+	case "http", "https", "socks5", "socks5h":
+		return context.WithValue(ctx, proxyContextKey{}, proxy), true
+	default:
+		return ctx, false
+	}
+}
 
 func newUpstreamTransport() *http.Transport {
 	return &http.Transport{
@@ -276,17 +295,9 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	if u.Proxy != "" {
-		proxy, err := url.Parse(u.Proxy)
-		if err != nil || proxy.Hostname() == "" {
-			return bad
-		}
-		switch proxy.Scheme {
-		case "http", "https", "socks5", "socks5h":
-		default:
-			return bad
-		}
-		ctx = context.WithValue(ctx, proxyContextKey{}, proxy)
+	ctx, ok := withUpstreamProxy(ctx, u.Proxy)
+	if !ok {
+		return bad
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", u.URL, bytes.NewReader(u.Body))
 	if err != nil || req.URL.Hostname() == "" || req.URL.User != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
@@ -313,12 +324,28 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 	g.attempts++
 	g.mu.Unlock()
 	timer := time.AfterFunc(budget(u.HeaderMS, 30*time.Second), func() { cancel(errHeader) })
-	res, err := g.upstream.RoundTrip(req)
+	res, err := g.upstream.RoundTrip(g.trace(req))
 	timer.Stop()
 	out := attemptResult{status: 502, kind: "transport_error"}
 	if err == nil {
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
+			if g.deep != nil && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "json") {
+				var failure struct {
+					Code  int `json:"code"`
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				}
+				if json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&failure) == nil {
+					if failure.Code == 0 {
+						failure.Code = failure.Error.Code
+					}
+					if failure.Code != 0 {
+						log.Printf("Go upstream HTTP %d, code %d", res.StatusCode, failure.Code)
+					}
+				}
+			}
 			out.kind = "unexpected_status"
 			if res.StatusCode >= 400 && res.StatusCode <= 599 {
 				out.kind = "http_error"
@@ -524,6 +551,13 @@ func (g *gateway) runNative(w streamWriter, r *http.Request, id string, p native
 			g.renew(lease, cancel, id, plan)
 		}(p)
 		out = g.attempt(ctx, p, emit)
+		if context.Cause(ctx) == errClient {
+			g.transportError("client_write")
+		} else if r.Context().Err() != nil {
+			g.transportError("native_cancelled")
+		} else if out.kind != "" {
+			g.transportError("native_" + out.kind)
+		}
 		stop()
 		<-done
 		if out.kind == "" || out.kind == "invalid_plan" || out.kind == "unexpected_status" ||

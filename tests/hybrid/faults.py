@@ -27,6 +27,7 @@ LIMIT = {"id": "k_test_1", "enabled": True, "key": KEY, "realm": "cn", "concurre
 # retry changes destination. Never expose an IPC token or a test HTTP endpoint.
 _SHIM = """
 import os
+import threading
 import wb_gateway_native as native
 from pathlib import Path
 trace = Path(__file__).with_name('rpc.trace')
@@ -35,8 +36,13 @@ original = native.Native.rpc
 if fault in ('renew', 'expire', 'write_failure'):
     native.TTL = 3
 
+# prepare and cancel complete on separate RPC threads. On Windows two
+# append handles can write at the same offset. Include close/flush in the
+# lock, but never hold it over the RPC itself (cancel must unblock prepare).
+trace_lock = threading.Lock()
+
 def note(text):
-    with trace.open('a', encoding='utf8') as out:
+    with trace_lock, trace.open('a', encoding='utf8') as out:
         print(text, file=out)
 
 def observed(self, op, msg):
@@ -238,7 +244,13 @@ class NativeFaults(unittest.TestCase):
                     client.request("POST", PATH, json.dumps(CHAT),
                                    {"Content-Type": "application/json", **AUTH})
                     wait_for(lambda: self.log().count("start prepare") == 2)
-                wait_for(lambda: "cancel 200" in self.log() and gw.hybrid_status()["inflight"] == 1)
+
+                def queued_request_released():
+                    trace = self.log()
+                    return ("cancel 200" in trace and "prepare 429" in trace
+                            and gw.hybrid_status()["inflight"] == 1)
+
+                wait_for(queued_request_released)
                 self.assertEqual(self.calls(), [])
             wait_for(lambda: self.calls() and "finish committed" in self.log())
             self.assertEqual(len(self.calls()), 1)

@@ -12,6 +12,7 @@ from contextlib import ExitStack
 import json
 import math
 import os
+import platform
 import secrets
 import shutil
 import signal
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import time
 
+import wb_go_outbound
 import wb_ledger
 import wb_settings
 
@@ -51,26 +53,19 @@ def resolve_engine(args, accounts_dir):
 
 
 def resolve_native_routes(args, accounts_dir):
-    """Resolve native routes: CLI > WB_GATEWAY_NATIVE_ROUTES > settings.json > []."""
+    """An explicit Go launch defaults to all routes. Empty legacy lists stay off."""
     raw = getattr(args, "gateway_native_routes", None)
     if raw is None:
-        env_raw = os.environ.get("WB_GATEWAY_NATIVE_ROUTES")
-        if env_raw is not None:
-            raw = env_raw
+        raw = os.environ.get("WB_GATEWAY_NATIVE_ROUTES")
     if raw is not None:
-        out = []
         items = raw.split(",") if isinstance(raw, str) else list(raw)
-        for item in items:
-            name = str(item or "").strip().lower()
-            if name in wb_settings.GATEWAY_NATIVE_ROUTE_VALUES and name not in out:
-                out.append(name)
-        return out
-    if accounts_dir:
-        try:
-            return wb_settings.gateway_native_routes(accounts_dir)
-        except Exception:
-            pass
-    return []
+        names = {str(item or "").strip().lower() for item in items}
+        return [r for r in wb_settings.GATEWAY_NATIVE_ROUTE_VALUES if r in names]
+    routes = wb_settings.gateway_native_routes(accounts_dir) if accounts_dir else []
+    explicit = getattr(args, "gateway_engine", None) or os.environ.get("WB_GATEWAY_ENGINE")
+    if not routes and str(explicit).strip().lower() == "go":
+        return list(wb_settings.GATEWAY_NATIVE_ROUTE_VALUES)
+    return routes
 
 
 def locate_gateway_binary(root_dir=None):
@@ -80,7 +75,12 @@ def locate_gateway_binary(root_dir=None):
         return env_bin if os.path.isfile(env_bin) else ""
     base = root_dir or os.path.dirname(os.path.abspath(__file__))
     exe_name = "wb-gateway.exe" if os.name == "nt" else "wb-gateway"
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = {"x86_64": "amd64", "aarch64": "arm64", "armv7l": "arm"}.get(machine, machine)
+    packaged = "wb-gateway-%s-%s%s" % (system, arch, ".exe" if system == "windows" else "")
     candidates = (
+        os.path.join(base, "bin", packaged),
         os.path.join(base, "bin", exe_name),
         os.path.join(base, "tools", "wb-gateway", "bin", exe_name),
         os.path.join(base, exe_name),
@@ -153,6 +153,13 @@ class HybridSupervisor(object):
     def _stopping(self):
         return self._signalled or self._stop_event.is_set()
 
+    def _drain_resident(self, peer):
+        if peer.poll() is None and self._stopping():
+            try:
+                self.control.drain_go(self._drain_timeout)
+            except Exception:
+                pass
+
     def _stop_child(self):
         proc = self.proc
         if proc is None:
@@ -224,7 +231,8 @@ class HybridSupervisor(object):
                     for sig in (signal.SIGTERM, signal.SIGINT):
                         previous = signal.signal(sig, self._signal_stop)
                         cleanup.callback(signal.signal, sig, previous)
-                cleanup.callback(_close_storage, self.proxy)
+                if not vars(self.proxy).get("_GATEWAY_MANAGER"):
+                    cleanup.callback(_close_storage, self.proxy)
                 try:
                     self._run(cleanup)
                 finally:
@@ -244,7 +252,14 @@ class HybridSupervisor(object):
             raise ValueError("invalid gateway ready timeout")
         proxy = self.proxy
         args = self.args
-        _preflight_public_port(args.host, args.port)
+        peer = None
+        if os.environ.get("WB_RESIDENT_WORKER") == "1":
+            from wb_gateway_resident import Peer
+            peer = Peer()
+            self.epoch = peer.info["epoch"]
+            self.ipc_token = peer.info["ipc_token"]
+        else:
+            _preflight_public_port(args.host, args.port)
 
         import wb_gateway_control
         self.control = wb_gateway_control.GatewayControl(
@@ -255,12 +270,17 @@ class HybridSupervisor(object):
             requested_engine="go",
         )
 
-        if self.native_routes:
+        policy = None
+        if os.environ.get("WB_GATEWAY_DEEP") == "1":
+            from wb_gateway_policy import Publisher
+            self.control.independent = True
+            policy = Publisher(self.control)
+        elif self.native_routes:
             self.control.enable_native()
             cleanup.callback(self.control.native.close)
 
         # Start loopback-only internal HTTP server before spawning Go.
-        self.internal_server = proxy.GatewayServer(("127.0.0.1", 0), proxy.Handler)
+        self.internal_server = peer.server(proxy) if peer else proxy.GatewayServer(("127.0.0.1", 0), proxy.Handler)
         cleanup.callback(self._clear_internal)
         cleanup.callback(self.internal_server.server_close)
         internal_port = int(self.internal_server.server_address[1])
@@ -279,8 +299,9 @@ class HybridSupervisor(object):
         cleanup.callback(srv_thread.join)
         cleanup.callback(self.internal_server.shutdown)
 
-        proxy.USAGE_BOARD = proxy._start_usage_board()
-        proxy._start_usage_warmup()
+        if proxy.USAGE_BOARD is None:
+            proxy.USAGE_BOARD = proxy._start_usage_board()
+            proxy._start_usage_warmup()
         if self._stopping():
             return
 
@@ -297,39 +318,59 @@ class HybridSupervisor(object):
             "drain_timeout_ms": int(DEFAULT_DRAIN_TIMEOUT * 1000),
             "version": wb_gateway_control.GATEWAY_VERSION,
         }
-        cleanup.callback(self._stop_child)
-        try:
-            self.proc = subprocess.Popen(
-                [self.binary_path],
-                stdin=subprocess.PIPE,
-                stdout=sys.stdout,
-                stderr=sys.stderr,
-            )
-            self.proc.stdin.write((json.dumps(bootstrap) + "\n").encode("utf-8"))
-            self.proc.stdin.flush()
-        except Exception:
-            proxy.log("[ERROR] failed to launch wb-gateway", level="ERROR")
-            raise SystemExit(1) from None
-
-        deadline = time.perf_counter() + ready_timeout
-        while not self._stopping():
-            if self.proc.poll() is not None or not srv_thread.is_alive():
-                proxy.log("[ERROR] gateway exited before ready", level="ERROR")
-                raise SystemExit(1)
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                proxy.log("[ERROR] gateway ready handshake timed out", level="ERROR")
-                raise SystemExit(1)
-            if self.control.ready_event.wait(min(0.02, remaining)):
-                break
+        if policy:
+            bootstrap["ledger_path"] = os.path.abspath(policy.db.file)
+        if peer:
+            self.proc = peer
+            peer.attach(self.control, policy.db.file)
+            cleanup.callback(self._drain_resident, peer)
         else:
-            return
+            cleanup.callback(self._stop_child)
+            try:
+                self.proc = subprocess.Popen(
+                    [self.binary_path],
+                    stdin=subprocess.PIPE,
+                    stdout=sys.stdout,
+                    stderr=sys.stderr,
+                )
+                self.proc.stdin.write((json.dumps(bootstrap) + "\n").encode("utf-8"))
+                self.proc.stdin.flush()
+            except Exception:
+                proxy.log("[ERROR] failed to launch wb-gateway", level="ERROR")
+                raise SystemExit(1) from None
 
-        if self._stopping():
-            return
-        if self.proc.poll() is not None or not srv_thread.is_alive():
-            proxy.log("[ERROR] gateway exited during ready", level="ERROR")
-            raise SystemExit(1)
+            deadline = time.perf_counter() + ready_timeout
+            while not self._stopping():
+                if self.proc.poll() is not None or not srv_thread.is_alive():
+                    proxy.log("[ERROR] gateway exited before ready", level="ERROR")
+                    raise SystemExit(1)
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    proxy.log("[ERROR] gateway ready handshake timed out", level="ERROR")
+                    raise SystemExit(1)
+                if self.control.ready_event.wait(min(0.02, remaining)):
+                    break
+            else:
+                return
+
+            if self._stopping():
+                return
+            if self.proc.poll() is not None or not srv_thread.is_alive():
+                proxy.log("[ERROR] gateway exited during ready", level="ERROR")
+                raise SystemExit(1)
+        if policy:
+            try:
+                policy.publish()
+            except Exception:
+                proxy.log("[ERROR] independent policy not accepted", level="ERROR")
+                raise SystemExit(1) from None
+            policy.thread.start()
+            cleanup.callback(policy.close)
+        wb_go_outbound.bind(self.control)
+        cleanup.callback(wb_go_outbound.unbind, self.control)
+        manager = vars(proxy).get("_GATEWAY_MANAGER")
+        if manager is not None:
+            manager.attach(self.internal_server, self.native_routes)
         status_file = os.environ.get("WB_GATEWAY_TEST_STATUS_FILE")
         if status_file:
             publisher = threading.Thread(
@@ -344,7 +385,7 @@ class HybridSupervisor(object):
             _key_state = ("on (%d key(s) from the panel)" % len(_panel_keys)) if _panel_keys else "on (--api-key)"
         else:
             _key_state = "off"
-        mode = ",".join(self.native_routes) or "passthrough"
+        mode = ",".join(self.native_routes)
         proxy.log(f"listening  : http://{args.host}:{args.port}/v1  (engine: go, mode: {mode}, api key: {_key_state})")
         proxy.log(f"dashboard  : http://{args.host}:{args.port}/")
 
@@ -360,8 +401,17 @@ def serve_hybrid(args, proxy_mod):
     native_routes = resolve_native_routes(args, proxy_mod.ACCOUNTS_DIR)
     fallback_py = os.environ.get("WB_GATEWAY_FALLBACK_PYTHON", "").strip().lower() in ("1", "true", "yes", "on")
 
+    if os.environ.get("WB_GATEWAY_DEEP") == "1":
+        fallback_py = False
+        if not native_routes or wb_ledger.store(proxy_mod.USAGE_LOG) is None:
+            proxy_mod.log("[ERROR] independent gateway requires native routes and SQLite", level="ERROR")
+            raise SystemExit(1)
+
     # Go native data plane is strictly restricted to SQLite primary ledger mode.
-    if native_routes and wb_ledger.store(proxy_mod.USAGE_LOG) is None:
+    if not native_routes:
+        proxy_mod.log("Empty legacy Go route list: using Python. Select Go native to opt in.", level="WARN")
+        return proxy_mod._serve_forever_python(args)
+    if wb_ledger.store(proxy_mod.USAGE_LOG) is None:
         proxy_mod.log(
             "hybrid notice: SQLite primary ledger is not active; continuing with Python engine without silent migration",
             level="WARN",
@@ -374,7 +424,8 @@ def serve_hybrid(args, proxy_mod):
         if fallback_py:
             proxy_mod.log(f"[WARN] {msg}; falling back to Python engine", level="WARN")
             return proxy_mod._serve_forever_python(args)
-        _close_storage(proxy_mod)
+        if not vars(proxy_mod).get("_GATEWAY_MANAGER"):
+            _close_storage(proxy_mod)
         print(f"\n  [ERROR] {msg}\n  Fix: build wb-gateway or set --gateway-engine python / WB_GATEWAY_ENGINE=python\n")
         raise SystemExit(1)
 

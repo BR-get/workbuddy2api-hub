@@ -285,6 +285,10 @@ jobs:
           go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$OUT" .
           test -s "$OUT"
           file "$OUT"
+          cd ../wb-gateway
+          GATEWAY="$GITHUB_WORKSPACE/bin/wb-gateway-${GOOS}-${GOARCH}${{ matrix.ext }}"
+          go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$GATEWAY" ./cmd/wb-gateway
+          test -s "$GATEWAY"
       - name: Keep the bridge binary
         uses: actions/upload-artifact@v4
         with:
@@ -346,6 +350,7 @@ jobs:
             --version "${{ needs.version.outputs.version }}" `
             --tag "$env:TAG" `
             --runtime python `
+            --gateway-dir bin `
             --bridge-dir bin `
             --out "dist/workbuddy2api-hub-v${{ needs.version.outputs.version }}.zip"
       - name: Boot the packaged runtime

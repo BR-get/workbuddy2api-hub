@@ -308,6 +308,14 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ### Unreleased
 
+- [M20.1 独立 Go 网关](docs/hybrid/Report-M20.1.md) 新增可选的 `--autonomous` 入口，直接读取账号和配置，支持独立续期及 SQLite 结算。
+
+- [M16–M20 深度 Go 开发版](docs/hybrid/Report-M16-M20.md) 增加面板协议自检、可选常驻入口、SQLite 在途预留与任务恢复，并拆分 Python 管理和经典协议模块。
+
+- 实验性 Go 独立请求链路可用 `WB_GATEWAY_DEEP=1` 配合 Go 原生与 SQLite 启用。Go 直接处理授权、调度、协议转换和用量结算。请先阅读[启用、功能边界和回退说明](docs/hybrid/Report-M9-M15.md)。现有部署默认行为保留。
+
+- 开发分支支持在「设置 → 网关内核」选择 Python 经典或 Go 原生（实验性），分别查看已保存配置与运行状态。默认保留 Python，原生模式需要 SQLite 主账本。详见[切换、监控与功能验收](docs/hybrid/Report-M4-panel.md)。
+
 - 开发分支可选 Go 入口，默认仍为 Python。SQLite 主账本模式可单独启用 Chat、Responses 和 Messages 原生流处理。Python 统一执行鉴权、配额、账号选择与结算。性能验收尚未通过，建议仅在隔离目录试用。见 [混合内核实测和回退说明](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.6.1-go/docs/hybrid/Report-M0-M3.md)。
 
 本版更新与完整历史版本请查阅 **[docs/CHANGELOG.md](docs/CHANGELOG.md)**。

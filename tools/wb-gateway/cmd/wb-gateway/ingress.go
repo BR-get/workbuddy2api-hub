@@ -15,20 +15,27 @@ import (
 )
 
 type gateway struct {
-	upstream          *http.Transport
-	mode              string
-	pending           int
-	attempts, unacked uint64
-	active            sync.WaitGroup
-	cfg               bootstrap
-	transport         *http.Transport
-	proxy             *httputil.ReverseProxy
-	stop              chan struct{}
-	mu                sync.Mutex
-	draining          bool
-	grace             time.Duration
-	inflight          int
-	hits              map[string]map[string]uint64
+	history                                       responseHistory
+	deep                                          *deepEngine
+	outboundActive, outboundCalls, outboundErrors uint64
+	metrics                                       gatewayMetrics
+	slots                                         chan struct{}
+	queued, queueLimit                            int
+	wait                                          time.Duration
+	upstream                                      *http.Transport
+	mode                                          string
+	pending                                       int
+	attempts, unacked                             uint64
+	active                                        sync.WaitGroup
+	cfg                                           bootstrap
+	transport                                     *http.Transport
+	proxy                                         *httputil.ReverseProxy
+	stop                                          chan struct{}
+	mu                                            sync.Mutex
+	draining                                      bool
+	grace                                         time.Duration
+	inflight                                      int
+	hits                                          map[string]map[string]uint64
 }
 
 func (g *gateway) beginDrain(ms int) {
@@ -59,20 +66,32 @@ func (c ipcConn) Write(p []byte) (int, error) {
 type streamWriter struct{ http.ResponseWriter }
 
 func (w streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func (w streamWriter) deadline() {
-	http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(30 * time.Second))
+
+// Limit one blocked SSE write, never the interval between healthy events.
+// Clear the deadline after progress so an idle stream can resume normally.
+func (w streamWriter) deadline() func() {
+	timeout := 30 * time.Second
+	if media, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";"); strings.EqualFold(strings.TrimSpace(media), "text/event-stream") {
+		timeout = time.Second
+	}
+	rc := http.NewResponseController(w.ResponseWriter)
+	rc.SetWriteDeadline(time.Now().Add(timeout))
+	return func() { rc.SetWriteDeadline(time.Time{}) }
 }
-func (w streamWriter) WriteHeader(code int)        { w.deadline(); w.ResponseWriter.WriteHeader(code) }
-func (w streamWriter) Write(p []byte) (int, error) { w.deadline(); return w.ResponseWriter.Write(p) }
+func (w streamWriter) WriteHeader(code int) { defer w.deadline()(); w.ResponseWriter.WriteHeader(code) }
+func (w streamWriter) Write(p []byte) (int, error) {
+	defer w.deadline()()
+	return w.ResponseWriter.Write(p)
+}
 func (w streamWriter) FlushError() error {
-	w.deadline()
+	defer w.deadline()()
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func strip(h http.Header) {
 	for k := range h {
 		name := strings.ToLower(strings.ReplaceAll(k, "_", "-"))
-		if strings.HasPrefix(name, "x-wb-internal") || strings.HasPrefix(name, "x-forwarded") || strings.HasPrefix(name, "forwarded") ||
+		if name == "x-wb-plan" || name == "x-wb-transport-error" || strings.HasPrefix(name, "x-wb-internal") || strings.HasPrefix(name, "x-forwarded") || strings.HasPrefix(name, "forwarded") ||
 			name == "x-wb-client-ip" || name == "x-real-ip" || name == "true-client-ip" || name == "cf-connecting-ip" || name == "x-client-ip" {
 			delete(h, k)
 		}
@@ -81,16 +100,17 @@ func strip(h http.Header) {
 
 func newGateway(b bootstrap) *gateway {
 	g := &gateway{cfg: b, stop: make(chan struct{}), grace: time.Duration(b.DrainMS) * time.Millisecond, hits: make(map[string]map[string]uint64)}
-	g.mode = "passthrough"
+	g.slots = make(chan struct{}, delegateLimit)
+	g.queueLimit, g.wait = delegateQueueLimit, delegateWait
+	g.metrics.fallback = make(map[string]uint64)
+	g.metrics.transport = make(map[string]uint64)
+	g.mode = "native"
 	g.upstream = newUpstreamTransport()
 	if g.grace == 0 {
 		g.grace = 30 * time.Second
 	}
 	for _, kind := range []string{"delegate", "native", "rejected"} {
 		g.hits[kind] = map[string]uint64{"chat": 0, "responses": 0, "messages": 0, "other": 0}
-	}
-	if b.enabled("chat") || b.enabled("responses") || b.enabled("messages") {
-		g.mode = "native"
 	}
 	target, _ := url.Parse(b.Internal)
 	dialer := net.Dialer{Timeout: 3 * time.Second}
@@ -112,6 +132,12 @@ func newGateway(b bootstrap) *gateway {
 			out.URL.Scheme, out.URL.Host, out.Host = "http", target.Host, p.In.Host
 			out.URL.RawQuery = p.In.URL.RawQuery
 			out.Trailer = nil
+			out.GetBody = nil
+			if out.Body == nil && out.Method == "POST" {
+				// A client idempotency hint must not make an empty POST replayable.
+				out.Header.Del("Idempotency-Key")
+				out.Header.Del("X-Idempotency-Key")
+			}
 			strip(out.Header)
 			peer, _, _ := net.SplitHostPort(p.In.RemoteAddr)
 			out.Header.Set(tokenHeader, b.Token)
@@ -119,12 +145,11 @@ func newGateway(b bootstrap) *gateway {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			strip(res.Header)
+			res.Body = delegateBody{res.Body, g, res.Request.Context()}
 			res.Trailer = nil
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "gateway unavailable", http.StatusBadGateway)
-		},
+		ErrorHandler: g.proxyError,
 	}
 	return g
 }
@@ -144,7 +169,7 @@ func route(p string) string {
 func reserved(p string) bool {
 	p = strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
 	for _, candidate := range []string{"/" + strings.TrimLeft(p, "/"), path.Clean("/" + p)} {
-		if candidate == "/_internal" || strings.HasPrefix(candidate, "/_internal/") {
+		if candidate == "/outbound" || strings.HasPrefix(candidate, "/outbound/") || candidate == "/_internal" || strings.HasPrefix(candidate, "/_internal/") {
 			return true
 		}
 	}
@@ -182,11 +207,25 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	defer g.active.Done()
 	defer func() { g.mu.Lock(); g.inflight--; g.mu.Unlock() }()
-	if g.cfg.enabled(key) && g.tryNative(streamWriter{w}, r, key) {
+	if g.deep != nil {
+		if !g.deepServe(w, r) {
+			g.delegate(w, r, key, "other_route")
+		}
 		return
 	}
-	g.hit("delegate", key)
-	g.proxy.ServeHTTP(streamWriter{w}, r)
+	reason := "route_disabled"
+	if key == "other" {
+		if g.cfg.enabled("chat") && g.tryGemini(w, r) {
+			return
+		}
+		reason = "other_route"
+	} else if g.cfg.enabled(key) {
+		reason = g.tryNative(streamWriter{w}, r, key)
+		if reason == "" {
+			return
+		}
+	}
+	g.delegate(w, r, key, reason)
 }
 
 func (g *gateway) hit(bucket, key string) {

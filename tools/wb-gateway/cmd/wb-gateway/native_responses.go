@@ -95,6 +95,8 @@ type responseTranslator struct {
 	output                []responseObject
 	tools                 map[float64]*responseTool
 	text, reason          strings.Builder
+	printed               printedCallFilter
+	recovered             []map[string]any
 	msgID, reasonID       string
 	msgIndex, reasonIndex int
 	finish                string
@@ -234,6 +236,19 @@ func (t *responseTool) open(r *responseTranslator) {
 	t.index = r.add(t.item("in_progress", ""))
 }
 
+func (r *responseTranslator) appendText(piece string) error {
+	r.text.WriteString(piece)
+	if r.stream {
+		r.messagePart("output_text.delta", "delta", piece)
+	}
+	return r.err
+}
+
+func (r *responseTranslator) rememberCall(call map[string]any) error {
+	r.recovered = append(r.recovered, call)
+	return nil
+}
+
 func (r *responseTranslator) consume(chunk responseObject) error {
 	choices, _ := chunk["choices"].([]any)
 	for _, v := range choices {
@@ -256,15 +271,20 @@ func (r *responseTranslator) consume(chunk responseObject) error {
 			}
 		}
 		if fn, ok := delta["function_call"].(responseObject); ok && !r.stream && responseString(fn["name"]) != "" {
+			// Legacy function_call repeats its name on subsequent argument fragments.
+			if t := r.tools[0]; t != nil && t.name != "" {
+				fn = responseObject{"arguments": fn["arguments"]}
+			}
 			r.tool(responseObject{"index": float64(0), "function": fn})
 		}
 		if piece := responseString(delta["content"]); piece != "" {
 			if r.stream && r.msgIndex < 0 {
 				r.openMessage()
 			}
-			r.text.WriteString(piece)
-			if r.stream {
-				r.messagePart("output_text.delta", "delta", piece)
+			if !r.stream {
+				r.text.WriteString(piece)
+			} else if err := r.printed.feed(piece, r.appendText, r.rememberCall); err != nil {
+				return err
 			}
 		}
 		if finish := responseString(choice["finish_reason"]); finish != "" {
@@ -281,6 +301,28 @@ func (r *responseTranslator) consume(chunk responseObject) error {
 // always place reasoning first, then sorted calls, then the assistant message.
 func (r *responseTranslator) completeItems() {
 	r.closeReason()
+	if r.stream {
+		if err := r.printed.flush(r.appendText); err != nil {
+			return
+		}
+	} else if len(r.tools) == 0 {
+		calls := chatTools{}
+		clean := recoverPrintedCalls(r.text.String(), calls)
+		if len(calls) > 0 {
+			r.text.Reset()
+			r.text.WriteString(clean)
+			r.finish = "tool_calls"
+			for _, v := range calls.ordered(r.finish) {
+				r.recovered = append(r.recovered, chatMap(v))
+			}
+		}
+	}
+	if len(r.tools) == 0 {
+		for idx, call := range r.recovered {
+			call["index"] = float64(idx)
+			r.tool(call)
+		}
+	}
 	indices := make([]float64, 0, len(r.tools))
 	for idx := range r.tools {
 		indices = append(indices, idx)
@@ -307,7 +349,7 @@ func (r *responseTranslator) completeItems() {
 		}
 		r.done(t.index, item)
 	}
-	if r.text.Len() > 0 || (r.reason.Len() == 0 && len(r.tools) == 0) {
+	if r.msgIndex >= 0 || r.text.Len() > 0 || (r.reason.Len() == 0 && len(r.tools) == 0) {
 		if r.msgIndex < 0 {
 			r.openMessage()
 		}
@@ -346,15 +388,20 @@ func translateResponses(plan nativePlan, src io.Reader, emit func([]byte) error)
 	if err != nil {
 		return result, err
 	}
+	// Python estimates nonstream usage before repairing printed calls.
+	originalText := r.text.String()
 	r.completeItems()
 	if r.err != nil {
 		return result, r.err
 	}
 	// Reuse Chat's fallback only after a clean [DONE]. Responses streams
 	// estimate the prompt from request metadata instead of half the output.
-	if chatNumber(usage["total_tokens"]) == 0 && (r.text.Len() != 0 || r.reason.Len() != 0) {
+	if plan.Stream {
+		originalText = r.text.String()
+	}
+	if chatNumber(usage["total_tokens"]) == 0 && (originalText != "" || r.reason.Len() != 0) {
 		var content, reasoning chatTokenEstimate
-		content.add(r.text.String())
+		content.add(originalText)
 		reasoning.add(r.reason.String())
 		usage = estimateChatUsage(usage, content, reasoning)
 		if plan.Stream {

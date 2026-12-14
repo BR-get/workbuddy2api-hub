@@ -3,7 +3,7 @@
 
 Measures throughput, TTFT (excluding headers/heartbeats/empty deltas), total
 latency P50/P95/P99, error rate, peak/median full process-tree RSS, CPU seconds
-per 1k requests, and SQLite WAL size across baseline / python / passthrough / go.
+per 1k requests, and SQLite WAL size across baseline / python / go.
 
 Run with: python tests/hybrid/bench.py --help
 """
@@ -461,7 +461,7 @@ def _mock(seed):
 def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
                   baseline_dir=None, preset="quick", keepalive=True):
     row = dict(engine=engine, concurrency=concurrency, profile=profile, preset=preset, seed=seed)
-    if engine in ("passthrough", "go") and not os.path.isfile(gateway_binary_path()):
+    if engine == "go" and not os.path.isfile(gateway_binary_path()):
         return dict(row, status="blocked", error="missing wb-gateway binary")
     if engine == "baseline" and not (baseline_dir and os.path.isfile(os.path.join(baseline_dir, "wb_proxy.py"))
                                       and not os.path.samefile(baseline_dir, ROOT)):
@@ -493,7 +493,13 @@ def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
                 _verify_hits(engine, before, after, warm)
                 before = after
                 if warm["status"] != "passed":
-                    return dict(row, **warm, error="warmup failed")
+                    # Route verification may already have supplied a more specific
+                    # error. Preserve it and all counters, including the stop rate.
+                    row.update(warm)
+                    row["phase"] = "warmup"
+                    row.setdefault("error", "warmup failed")
+                    return row
+            row["phase"] = "measurement"
             snap0 = sample_process_tree(gw.proc.pid)
             samples = [snap0]
             origin = time.monotonic()
@@ -572,12 +578,15 @@ def _verify_direct_mock(concurrency, profile, seed, preset="quick", keepalive=Tr
 
 def _verify_hits(engine, before, after, row):
     """Exclude startup, health checks, management traffic and previous phases."""
-    active = "go" if engine in ("go", "passthrough") else "python"
+    active = "go" if engine in ("go") else "python"
     valid = before.get("active_engine") == after.get("active_engine") == active
     row["active_engine"] = after.get("active_engine")
     if active == "go":
         expected = sum(n for k, n in row["modes"].items() if k != "panel")
-        valid &= expected > 0 and before.get("generation") is not None and before.get("generation") == after.get("generation")
+        row["expected_chat_hits"] = expected
+        row["generation_match"] = (before.get("generation") is not None
+                                   and before.get("generation") == after.get("generation"))
+        valid &= expected > 0 and row["generation_match"]
         target = "native" if engine == "go" else "delegate"
         for kind in ("native", "delegate", "rejected"):
             start = (before.get("hits") or {}).get(kind, {}).get("chat")
@@ -595,6 +604,18 @@ def _verify_hits(engine, before, after, row):
         row.update(status="failed", error="runtime route verification failed")
 
 
+def _exception_metadata(exc, phase):
+    """Report the innermost harness location, never exception text, paths or locals."""
+    fields = dict(status="failed", phase=phase, error=type(exc).__name__)
+    tb = exc.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if code.co_filename in (__file__, os.path.join(HERE, "_harness.py")):
+            fields["error_site"] = f"{os.path.basename(code.co_filename)}:{code.co_name}:{tb.tb_lineno}"
+        tb = tb.tb_next
+    return fields
+
+
 def _summarize(rows):
     result = []
     for engine, concurrency in dict.fromkeys((r["engine"], r["concurrency"]) for r in rows):
@@ -605,6 +626,9 @@ def _summarize(rows):
         if bad:
             summary.update(status=bad[0]["status"], failed_rounds=len(bad),
                            error=bad[0].get("error", "invalid response or mock mismatch"))
+            for key in ("phase", "error_site"):
+                if key in bad[0]:
+                    summary[key] = bad[0][key]
         else:
             summary.update(status="passed", max_error_rate=max(r["error_rate"] for r in group))
             for key in ("rps", "window_rps", "ttft_p95_ms", "total_p95_ms", "panel_p95_ms",
@@ -631,7 +655,7 @@ def _write(out, name, key, rows, checks):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Benchmark isolated hybrid gateway engines. "
                                  "RPS includes drain time. window_rps excludes late completions.")
-    ap.add_argument("--engines", default="python", help="Comma-separated: baseline,python,passthrough,go")
+    ap.add_argument("--engines", default="python", help="Comma-separated: baseline,python,go")
     ap.add_argument("--concurrency", default="10,50,100", help="Comma-separated concurrency levels")
     ap.add_argument("--warmup", type=float)
     ap.add_argument("--seconds", type=float)
@@ -659,7 +683,7 @@ def main(argv=None):
     seconds = args.seconds if args.seconds is not None else seconds
     repeat = args.repeat if args.repeat is not None else repeat
     engines = [e.strip() for e in args.engines.split(",")]
-    if set(engines) - {"baseline", "python", "passthrough", "go"}:
+    if set(engines) - {"baseline", "python", "go"}:
         ap.error("unknown engine")
     try:
         levels = [int(s) for s in args.concurrency.split(",")]
@@ -677,7 +701,8 @@ def main(argv=None):
                 check = _verify_direct_mock(conc, args.profile, seed, preset,
                                             not args.no_keepalive, min(2.0, seconds))
             except Exception as exc:
-                check = dict(status="failed", error=type(exc).__name__, concurrency=conc, seed=seed)
+                check = dict(_exception_metadata(exc, "direct"), concurrency=conc, seed=seed,
+                             profile=args.profile, preset=preset)
             checks.append(check)
             for engine in (reversed(engines) if i % 2 else engines):
                 row = dict(engine=engine, concurrency=conc, profile=args.profile, preset=preset,
@@ -691,7 +716,7 @@ def main(argv=None):
                         row.update(_run_one_cell(engine, conc, warmup, seconds, args.profile, seed,
                                                  args.baseline_dir, preset, not args.no_keepalive))
                     except Exception as exc:
-                        row.update(status="failed", error=type(exc).__name__)
+                        row.update(_exception_metadata(exc, "cell"))
                     if row.get("error_rate", 0) > 0.05:
                         stopped.add(engine)
                 rows.append(row)

@@ -10,7 +10,8 @@ FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS gateway
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
-COPY tools/wb-gateway/go.mod ./
+COPY tools/wb-gateway/go.mod tools/wb-gateway/go.sum ./
+COPY tools/wb-gateway/internal/ ./internal/
 COPY tools/wb-gateway/cmd/wb-gateway/*.go ./cmd/wb-gateway/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -trimpath -ldflags="-s -w" -o /wb-gateway ./cmd/wb-gateway
@@ -29,6 +30,7 @@ RUN apk add --no-cache tzdata ca-certificates &&     cp /usr/share/zoneinfo/${TZ
 # Copy application files. The gateway itself uses only the standard library;
 # PyYAML is installed below solely for the optional subscription bridge.
 COPY wb_*.py dashboard.html ./
+COPY web/ ./web/
 COPY wb_webgateway/ ./wb_webgateway/
 # Python remains PID 1 and selects Python by default. WB_GATEWAY_ENGINE=go
 # opts into the supervised gateway without changing the image entry point.

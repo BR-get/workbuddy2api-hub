@@ -30,6 +30,7 @@ import urllib.request
 import uuid
 
 import wb_settings
+import wb_go_outbound
 import wb_socks5
 import wb_time
 
@@ -1660,12 +1661,19 @@ def _raise_classified(kind, status, message, code=None):
     raise RaccoonUpstreamError(message, status=status or 502, code=code)
 
 
+def _open_request(req, timeout, proxy):
+    # Pass the prepared request unchanged. Only the provider decides retries.
+    return wb_go_outbound.urlopen(
+        req, kind="raccoon", timeout=timeout, proxy=proxy,
+        fallback=lambda: _opener(proxy).open(req, timeout=timeout))
+
+
 def _http(method, url, headers=None, body=None, timeout=30.0, proxy=""):
     req_headers = dict(headers or {})
     req_headers.setdefault("User-Agent", USER_AGENT)
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
     try:
-        with _opener(proxy).open(req, timeout=timeout) as resp:
+        with _open_request(req, timeout, proxy) as resp:
             return resp.status, resp.read(ERROR_BODY_MAX * 8)
     except urllib.error.HTTPError as exc:
         try:
@@ -3162,7 +3170,7 @@ def _client_chat_once(acct, body, cfg, requested_model, turn_title=""):
     timeout = float(cfg.get("stream_timeout_seconds", 600.0))
     req = urllib.request.Request(url, data=raw_body, headers=headers, method="POST")
     try:
-        resp = _opener(getattr(acct, "proxy", "")).open(req, timeout=timeout)
+        resp = _open_request(req, timeout, getattr(acct, "proxy", ""))
     except urllib.error.HTTPError as exc:
         try:
             err_raw = exc.read(ERROR_BODY_MAX)

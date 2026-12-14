@@ -209,7 +209,7 @@ class Wiring(unittest.TestCase):
 
     def test_gate_called_on_every_dispatch_path(self):
         src = self._read("wb_proxy.py")
-        dispatch = src.split("    def do_POST(self):", 1)[1]
+        dispatch = self._read("wb_http_dispatch.py").split("    def do_POST(self):", 1)[1]
         guard = dispatch.index("key_credit_exhausted(")
         for next_step in ("self._maybe_web_model(", "self._handle_audio_post(",
                           "self._handle_media_post(", "self._dispatch_chat_post("):
@@ -227,7 +227,7 @@ class Wiring(unittest.TestCase):
 
     def test_old_panel_save_keeps_stored_limit(self):
         """请求体没带 credit_limit 时沿用已存值（否则老面板一保存就清零）。"""
-        src = self._read("wb_proxy.py")
+        src = self._read("wb_management_http.py")
         window = src.split('if "credit_limit" in item:', 1)
         self.assertEqual(len(window), 2, "保存路径必须单独处理 credit_limit 缺省")
         self.assertIn('stored.get("credit_limit")', window[1][:400])

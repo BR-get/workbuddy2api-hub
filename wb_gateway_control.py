@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Authenticated control RPC and direct, loopback-only Go admin client."""
+import os
 import hmac
 import http.client
 import json
 import re
 import threading
+import time
 
 
 GATEWAY_VERSION = "2.6.1-go"
@@ -32,6 +34,33 @@ def _count(value):
     if type(value) is not int or not 0 <= value < 2**64:
         raise ValueError("invalid gateway counter")
     return value
+
+
+_COUNTERS = ("deep_active", "deep_settled", "outbound_active", "outbound_calls", "outbound_errors", "inflight", "in_flight", "queued", "native_attempts", "settlement_failures",
+             "goroutines", "connections_new", "connections_reused", "ipc_calls",
+             "ipc_errors", "ipc_latency_ms", "ipc_latency_max_ms")
+_LABELS = {
+    "fallback_reasons": ("route_disabled", "other_route", "request_shape", "unsupported_route",
+                         "content_type", "headers", "invalid_json", "request_id",
+                         "frame_limit", "python_delegate"),
+    "transport_errors": ("delegate_cancelled", "delegate_dial", "delegate_io", "delegate_eof",
+                         "delegate_timeout", "queue_read", "queue_full", "queue_timeout",
+                         "queue_drain", "queue_cancelled", "client_write", "native_cancelled",
+                         "native_transport_error", "native_http_error", "native_unexpected_status",
+                         "native_invalid_plan", "native_header_timeout", "native_idle_timeout",
+                         "native_body_timeout", "native_stream_error", "native_lease_expired"),
+}
+
+
+def _metrics(data):
+    # Never expose arbitrary control-plane keys or diagnostic strings.
+    out = {k: _count(data[k]) for k in _COUNTERS if k in data}
+    for name, allowed in _LABELS.items():
+        raw = data.get(name, {})
+        if not isinstance(raw, dict):
+            raise ValueError("invalid gateway counters")
+        out[name] = {k: _count(raw[k]) for k in allowed if k in raw}
+    return out
 
 
 def _hits(raw):
@@ -63,7 +92,13 @@ class GatewayControl:
         self.draining = False
         self.ready_event = threading.Event()
         self._lock = threading.Lock()
+        self._timings = {"prepare": [0, 0], "finish": [0, 0]}
         self.native = None
+        self.independent = False
+
+    def probe_account(self, account, model):
+        from wb_gateway_selftest import account_probe
+        return account_probe(self, account, model)
 
     def enable_native(self):
         from wb_gateway_native import Native
@@ -122,16 +157,22 @@ class GatewayControl:
                 pending = _count(data.get("pending_settlements"))
                 if data.get("version", self.go_version) != self.go_version:
                     raise ValueError("gateway version mismatch")
-                metrics = {k: _count(data[k]) for k in ("inflight", "in_flight", "queued", "native_attempts", "settlement_failures") if k in data}
-                if data.get("mode") == "passthrough":
-                    metrics["mode"] = "passthrough"
+                metrics = _metrics(data)
                 if type(data.get("draining", False)) is not bool or data.get("active_engine") != "go":
                     raise ValueError("invalid gateway status")
             except (OSError, http.client.HTTPException, ValueError, RecursionError):
                 return result
             with self._lock:
+                for op, (calls, elapsed) in self._timings.items():
+                    result[op + "_ms"] = round(elapsed / calls / 1e6, 2) if calls else None
                 result.update(ok=True, active_engine="go", hits=hits, pending_settlements=pending,
                               draining=self.draining or data.get("draining", False), **metrics)
+        if self.independent and result["ok"]:
+            import wb_ledger
+            counts = wb_ledger.store(self.proxy.USAGE_LOG).hybrid_counts()
+            result.update(independent=True, management_pid=os.getpid(), native_routes=self.native_routes, mode="native",
+                          pending_settlements=counts["pending"], unresolved=counts["unresolved"],
+                          blocked=data.get("deep_blocked", True) or bool(counts["unresolved"]))
         if self.native and result["ok"]:
             counts = self.native.db.hybrid_counts()
             result.update(native_routes=self.native_routes, mode="native",
@@ -154,7 +195,10 @@ class GatewayControl:
             _admin_port(payload.get("admin_url"))
         except ValueError:
             return handler._error(400, "invalid admin URL", "invalid_request_error")
-        if self.native and any("native_" + r not in capabilities for r in self.native_routes):
+        if self.independent and "deep_v1" not in capabilities:
+            return handler._error(400, "independent gateway required", "invalid_request_error")
+        if (self.native or self.independent) and ("outbound_v1" not in capabilities or
+                            any("native_" + r not in capabilities for r in self.native_routes)):
             return handler._error(409, "missing native capability", "conflict")
         with self._lock:
             accepted = not self.draining and not self.ready_event.is_set()
@@ -199,14 +243,21 @@ class GatewayControl:
             if not available:
                 return handler._error(503, "gateway unavailable", "server_error")
             if not self.native:
-                return handler._json(200, {"decision": "delegate", "reason": "m1_passthrough"})
+                return handler._error(503, "native gateway unavailable", "server_error")
         op = path.removeprefix("/_internal/gateway/")
         if self.native and op in ("prepare", "renew", "finish", "retry_decision", "cancel"):
+            start = time.monotonic_ns()
             try:
                 code, result = self.native.rpc(op, payload)
             except Exception as exc:
                 self.proxy.log("hybrid %s failed (%s)" % (op, type(exc).__name__), level="ERROR")
                 return handler._error(503, "control unavailable", "server_error")
+            finally:
+                if op in self._timings:
+                    elapsed = time.monotonic_ns() - start
+                    with self._lock:
+                        self._timings[op][0] += 1
+                        self._timings[op][1] += elapsed
             return handler._json(code, result)
         if path == "/_internal/gateway/drain":
             self.begin_drain()

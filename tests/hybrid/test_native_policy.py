@@ -1,9 +1,11 @@
 """T015-T017 and T024 through the built Go gateway and real Python admission."""
 import asyncio
+import http.client
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -12,10 +14,10 @@ import unittest
 from unittest.mock import patch
 
 if __package__:
-    from . import mock_upstream
+    from . import mock_upstream, test_lifecycle
     from .test_compatibility import CHAT, KEY, request, sandbox
 else:
-    import mock_upstream
+    import mock_upstream, test_lifecycle
     from test_compatibility import CHAT, KEY, request, sandbox
 
 NATIVE = "/v1/chat/completions"
@@ -30,9 +32,14 @@ import threading
 from pathlib import Path
 _wait = threading.Condition.wait
 def observed_wait(self, timeout=None):
-    slots = getattr(sys.modules['__main__'], '_chat_slots', None)
-    if self is getattr(slots, '_cond', None):
-        Path(__file__).with_name('waiting').touch()
+    # Resolve the semaphore from the actual acquisition's module, whether
+    # the launcher executes wb_proxy as __main__ or imports it.
+    caller = sys._getframe(1)
+    if caller.f_code.co_name == 'acquire' and caller.f_back is not None:
+        scope = caller.f_back.f_globals
+        slots = getattr(scope.get('app'), '_chat_slots', None) or scope.get('_chat_slots')
+        if self is getattr(slots, '_cond', None):
+            Path(__file__).with_name('waiting').touch()
     return _wait(self, timeout)
 threading.Condition.wait = observed_wait
 """
@@ -46,7 +53,7 @@ _real_time = time.time
 _clock = Path(__file__).with_name('clock')
 def policy_time():
     caller = sys._getframe(1)
-    if caller.f_code.co_filename.endswith(('wb_proxy.py', 'wb_time.py')) and caller.f_code.co_name in (
+    if caller.f_code.co_filename.endswith(('wb_proxy.py', 'wb_usage_events.py', 'wb_usage_performance.py', 'wb_time.py')) and caller.f_code.co_name in (
             'record_usage', 'record_error', 'daily_usage_stats', 'localtime', 'day_key'):
         return float(_clock.read_text())
     return _real_time()
@@ -85,6 +92,10 @@ def gateway(keys, *, limit=8, account_limit=0, wait=0.25, observer="", stamp=Non
         root = Path(gw.acc_dir).parent
         if stamp:
             set_clock(root, stamp)
+        # sitecustomize runs before Python adds wb_proxy.py's directory to
+        # sys.path. Keep the network guard first and expose the checkout to
+        # the child-only clock observer, without inheriting host PYTHONPATH.
+        gw.env["PYTHONPATH"] = os.pathsep.join((str(root), gw.repo_dir))
         with (root / "sitecustomize.py").open("a", encoding="utf8") as f:
             f.write(observer)
         with gw:
@@ -129,6 +140,57 @@ class NativePolicy(unittest.TestCase):
                 return snapshot["hits"].get(bucket, {}).get(route, 0)
             self.assertEqual(count(after) - count(before), expected, (bucket, route, after))
 
+    @unittest.skipUnless(test_lifecycle.psutil, "verify owned child before terminating")
+    def test_m7_go_loss_quarantines_inflight_on_restart(self):
+        with sandbox("go") as (gw, up):
+            with gw, ThreadPoolExecutor(1) as pool:
+                child = test_lifecycle.owned_child(gw)
+                started = threading.Event()
+                dispatch = up._dispatch_chat
+
+                async def observe(*args):
+                    started.set()
+                    await dispatch(*args)
+
+                body = dict(CHAT, messages=[dict(role="user", content="[mock:hang_until_cancel:max_s=10]")])
+                with patch.object(up, "_dispatch_chat", observe):
+                    pending = pool.submit(request, gw, NATIVE, body, {"Authorization": "Bearer " + KEY})
+                    self.assertTrue(started.wait(4))
+                    self.assertEqual(gw.hybrid_status()["pending_settlements"], 1)
+                    child.kill()
+                    with self.assertRaises((ConnectionError, http.client.RemoteDisconnected)):
+                        pending.result(timeout=5)
+                    self.assertNotEqual(gw.proc.wait(timeout=12), 0)
+            db = Path(gw.usage_dir) / "ledger.sqlite3"
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as cx:
+                self.assertEqual(cx.execute("SELECT count(*) FROM events").fetchone(), (0,))
+                self.assertEqual(cx.execute("SELECT name FROM extra WHERE name IN "
+                                            "('hybrid_intent','hybrid_unresolved','hybrid_settled')")
+                                 .fetchall(), [("hybrid_unresolved",)])
+            with gw:
+                status = gw.hybrid_status()
+                self.assertTrue(status["blocked"])
+                self.assertEqual(status["unresolved"], 1)
+                self.assertEqual(call(gw, NATIVE)[0], 503)
+                self.assertEqual(up.state.snapshot()["total_calls"], 1)
+
+    def test_m7_default_routes_and_client_owned_tools(self):
+        with sandbox("go", settings={"local_web_tools": False}) as (gw, up), gw:
+            before = gw.hybrid_status()
+            self.assertCountEqual(before["native_routes"], ["chat", "responses", "messages"])
+            for route in (NATIVE, COMPAT):
+                self.assertEqual(call(gw, route)[0], 200)
+            tools = [{"type": "web_search"}]
+            response = dict(model=CHAT["model"], input="[mock:short:text=fixture] hi", tools=tools)
+            status, body = request(gw, "/v1/responses", response, {"Authorization": "Bearer " + KEY})
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["tools"], tools)
+            after = gw.hybrid_status()
+            self.assertEqual(after["generation"], before["generation"])
+            for route in before["native_routes"]:
+                self.assertEqual(after["hits"]["native"][route] - before["hits"]["native"][route], 1)
+            self.assertEqual(up.state.snapshot()["total_calls"], 3)
+
     def test_T015_authorization(self):
         keys = [key_entry(accounts=[UID]), key_entry("off", enabled=False),
                 key_entry("model", models=["only-this-model"]),
@@ -147,6 +209,19 @@ class NativePolicy(unittest.TestCase):
             self.assertEqual([c["account"] for c in up.state.snapshot()["calls"]], [UID])
             self.hits(gw, before, 1, 4, 4)
 
+    def wait_for_queue(self, gw, queued):
+        marker = Path(gw.acc_dir).parent / "waiting"
+        # Bound this by the real slot wait. Surface an early rejection or
+        # failed observer instead of treating either as a policy change.
+        deadline = time.monotonic() + float(gw.env["WB_CHAT_SLOT_WAIT"])
+        while not marker.exists():
+            if queued.done():
+                self.fail(f"request ended before entering the queue: {queued.result()}")
+            if time.monotonic() >= deadline:
+                self.fail(f"no chat semaphore wait observed, launcher exit={gw.proc.poll()}")
+            time.sleep(0.01)
+        self.assertFalse(queued.done(), "request left queue before changing policy")
+
     def test_T016_recheck_after_queue(self):
         for change in ("key", "account"):
             keys = [key_entry(accounts=[UID]), key_entry("reserve")]
@@ -154,11 +229,7 @@ class NativePolicy(unittest.TestCase):
                     keys, limit=1, wait=7, observer=_WAIT_OBSERVER) as (gw, up, before):
                 with held_request(gw, up, COMPAT) as (pool, starts, release):
                     queued = pool.submit(call, gw, NATIVE)
-                    marker = Path(gw.acc_dir).parent / "waiting"
-                    deadline = time.monotonic() + 3
-                    while not marker.exists() and time.monotonic() < deadline and not queued.done():
-                        time.sleep(0.01)
-                    self.assertTrue(marker.exists(), "native request did not queue")
+                    self.wait_for_queue(gw, queued)
                     if change == "key":
                         keys[0]["enabled"] = False
                         panel(gw, "/settings/save", {"api_keys": keys})
@@ -193,6 +264,33 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(up.state.snapshot()["total_calls"], 4)
                 self.assertEqual(panel(gw, "/usage/live")["active_chats"], 0)
                 self.hits(gw, before, 2, 1, 3)
+
+    def test_T016_legacy_timestamp_does_not_revoke_a_waiting_key(self):
+        observer = _WAIT_OBSERVER + """
+import wb_time
+_real_strftime = wb_time.strftime
+_tick = Path(__file__).with_name('minute')
+def key_clock(fmt, *args, **kwargs):
+    if fmt == '%Y/%m/%d %H:%M' and sys._getframe(1).f_code.co_name == '_clean_key_entry':
+        later = _tick.exists()
+        _tick.with_name('key_after' if later else 'key_before').touch()
+        return '2026/12/14 10:00' if later else '2026/12/14 09:59'
+    return _real_strftime(fmt, *args, **kwargs)
+wb_time.strftime = key_clock
+"""
+        with gateway([key_entry(accounts=[UID])], limit=1, wait=7, observer=observer) as (gw, up, before):
+            root = Path(gw.acc_dir).parent
+            with held_request(gw, up, COMPAT) as (pool, starts, release):
+                queued = pool.submit(call, gw, NATIVE)
+                self.wait_for_queue(gw, queued)
+                self.assertTrue((root / "key_before").exists(), "legacy key clock did not load")
+                (root / "minute").touch()
+                release.set()
+                status, body = queued.result(timeout=5)
+                self.assertTrue((root / "key_after").exists(), "key was not rechecked after rollover")
+                self.assertEqual(status, 200, body)
+                self.assertEqual(starts, [UID, UID])
+            self.hits(gw, before, 1, 0, 1)
 
     def test_T024_daily_quota_and_live_usage(self):
         midnight = datetime(2026, 3, 1, tzinfo=BEIJING)

@@ -201,3 +201,22 @@ func TestMessagesSeparateUsage(t *testing.T) {
 		t.Fatal(result, usage)
 	}
 }
+
+func TestMessagesPrintedToolAndTruncatedArguments(t *testing.T) {
+	raw, _ := json.Marshal(msgObject{"content": printedWeather, "reasoning_content": "check"})
+	body := chatMap(msgTestRun(t, false, msgTestInput("id", "stop", string(raw))))
+	content := chatList(body["content"])
+	if body["stop_reason"] != "tool_use" || len(content) != 2 || chatMap(content[0])["type"] != "thinking" {
+		t.Fatal(body)
+	}
+	tool := chatMap(content[1])
+	if tool["name"] != "weather" || chatMap(tool["input"])["city"] != "上海" {
+		t.Fatal(tool)
+	}
+	body = chatMap(msgTestRun(t, false, msgTestInput("id", "length",
+		`{"tool_calls":[{"index":0,"id":"bad","function":{"name":"unfinished","arguments":"{"}},{"index":1,"id":"ok","function":{"name":"complete","arguments":"{}"}}]}`)))
+	content = chatList(body["content"])
+	if body["stop_reason"] != "max_tokens" || len(content) != 1 || chatMap(content[0])["id"] != "ok" {
+		t.Fatal(body)
+	}
+}

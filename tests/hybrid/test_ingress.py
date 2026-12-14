@@ -51,10 +51,10 @@ class MockTiming(unittest.TestCase):
 
 
 class Ingress(unittest.TestCase):
-    def test_live_passthrough(self):
+    def test_live_delegated_chat(self):
         self.assertTrue(os.path.isfile(gateway_binary_path()), "build wb-gateway first")
         with tempfile.TemporaryDirectory() as tmp, MockUpstreamServer(seed=260) as up:
-            a, u, env = build_synthetic_env(tmp, up.base_url, gateway_engine="go", native_routes=[])
+            a, u, env = build_synthetic_env(tmp, up.base_url, gateway_engine="go", native_routes=["responses"])
             log = str(Path(tmp) / "startup.log")
             gw = GatewayProcess(a, u, env, log_path=log)
             try:

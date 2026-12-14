@@ -415,8 +415,8 @@ class CallSiteAuditTests(unittest.TestCase):
     def test_every_call_site_names_its_trigger(self):
         bare = re.compile(r"\.(checkin|daily_chat|daily_chat_web)\(\s*\)")
         offenders = []
-        for name in ("wb_proxy.py", "wb_accounts.py", "wb_scheduler.py",
-                     "wb_tasks.py"):
+        for name in ("wb_proxy.py", "wb_management_accounts.py",
+                     "wb_accounts.py", "wb_scheduler.py", "wb_tasks.py"):
             with open(os.path.join(self.ROOT, name), encoding="utf-8") as fh:
                 for number, line in enumerate(fh, 1):
                     if bare.search(line):

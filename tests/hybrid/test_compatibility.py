@@ -86,6 +86,7 @@ def events(gw):
 class Compatibility(unittest.TestCase):
     @contextmanager
     def gateway(self, engine, **options):
+        options.setdefault("native", ["messages"])
         with sandbox(engine, **options) as (gw, up), gw:
             before = gw.hybrid_status()
             yield gw, up

@@ -19,10 +19,12 @@ func config(origin string) bootstrap {
 
 func TestBootstrap(t *testing.T) {
 	good := config("http://127.0.0.1:12345")
+	good.NativeRoutes = []string{"chat"}
 	if err := good.validate(); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*bootstrap){
+		func(b *bootstrap) { b.NativeRoutes = nil }, func(b *bootstrap) { b.NativeRoutes = []string{"bad"} },
 		func(b *bootstrap) { b.Major++ }, func(b *bootstrap) { b.Token = "" }, func(b *bootstrap) { b.Epoch = "" },
 		func(b *bootstrap) { b.Version = "old" }, func(b *bootstrap) { b.Internal = "http://localhost:1234" },
 		func(b *bootstrap) { b.Internal += "@127.0.0.1:9000" }, func(b *bootstrap) { b.Internal += "/bad" },
@@ -127,7 +129,9 @@ func start(t *testing.T, handler http.HandlerFunc) *fixture {
 		f.client.CloseIdleConnections()
 		f.wait(t)
 	})
-	if err := json.NewEncoder(writer).Encode(config(backend.URL)); err != nil {
+	cfg := config(backend.URL)
+	cfg.NativeRoutes = []string{"messages"}
+	if err := json.NewEncoder(writer).Encode(cfg); err != nil {
 		t.Fatal(err)
 	}
 	select {

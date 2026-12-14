@@ -1,0 +1,176 @@
+"""Optional foreground watchdog. Management workers can exit without taking Go down.
+
+Only the watchdog owns Go's stdin and the permanent loopback listener.
+No IPC secrets are passed in the environment, arguments or configuration.
+"""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+from wb_gateway_supervisor import locate_gateway_binary
+
+ROOT = Path(__file__).resolve().parent
+
+
+def send(proc, data):
+    proc.stdin.write(json.dumps(data).encode() + b"\n")
+    proc.stdin.flush()
+
+
+class Peer:
+    """A handle to a sibling without authority to terminate it."""
+    def __init__(self):
+        self.info = json.loads(sys.stdin.buffer.readline(65536))
+        self.pid = self.info["pid"]
+        self.lost = threading.Event()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        try:
+            sys.stdin.buffer.read(1)
+        finally:
+            self.lost.set()
+
+    def poll(self):
+        return 1 if self.lost.is_set() else None
+
+    def server(self, proxy):
+        spec = self.info["socket"]
+        sock = socket.fromshare(base64.b64decode(spec)) if os.name == "nt" else socket.socket(fileno=spec)
+        addr = sock.getsockname()
+        if addr[0] != "127.0.0.1":
+            sock.close()
+            raise ValueError("nonlocal IPC")
+        srv = proxy.GatewayServer(addr, proxy.Handler, bind_and_activate=False)
+        srv.socket.close()
+        srv.socket = sock
+        srv.server_name, srv.server_port = addr
+        return srv
+
+    def attach(self, control, ledger):
+        b = self.info
+        if not os.path.samefile(ledger, b["ledger_path"]):
+            raise RuntimeError("ledger path mismatch")
+        control.go_version = b["version"]
+        control.go_admin_url = b["admin"]
+        control.ready_event.set()
+        status = control._admin("/status", 3)
+        if not status.get("independent") or status.get("version") != control.go_version:
+            raise RuntimeError("resident version mismatch")
+
+
+def spawn_worker(args, sock, peer):
+    env = dict(os.environ, WB_GATEWAY_ENGINE="go", WB_GATEWAY_DEEP="1",
+               WB_GATEWAY_NATIVE_ROUTES="chat,responses,messages", WB_RESIDENT_WORKER="1")
+    opts = {} if os.name == "nt" else {"pass_fds": (sock.fileno(),)}
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", "-u", str(ROOT / "wb_proxy.py"),
+                             "--host", args.host, "--port", str(args.port),
+                             "--accounts-dir", str(args.accounts_dir), "--usage-dir", str(args.usage_dir)] + (["--lan"] if args.host=="0.0.0.0" else []),
+                            cwd=ROOT, env=env, stdin=subprocess.PIPE, **opts)
+    try:
+        shared = (base64.b64encode(sock.share(proc.pid)).decode() if os.name == "nt" else sock.fileno())
+        send(proc, dict(peer, socket=shared))
+    except BaseException:
+        finish(proc)
+        raise
+    return proc
+
+
+def finish(proc):
+    if proc is None:
+        return
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=36)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        proc.wait(timeout=8)
+
+
+def cycle(args, binary, stopping):
+    import wb_gateway_control as control
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        go = worker = None
+        try:
+            go = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            boot = dict(protocol_major=1, protocol_minor=0, epoch=secrets.token_hex(16),
+                        ipc_token=secrets.token_urlsafe(32), version=control.GATEWAY_VERSION,
+                        ledger_path=str(args.usage_dir / "ledger.sqlite3"), resident=True,
+                        internal_url="http://127.0.0.1:%d" % listener.getsockname()[1],
+                        listen_addr=f"{args.host}:{args.port}", drain_timeout_ms=30000,
+                        native_routes=["chat", "responses", "messages"])
+            send(go, boot)
+            # The child binds its admin socket before the management worker starts.
+            line = go.stdout.readline(4096)
+            if not line:
+                raise RuntimeError("resident gateway failed to bind")
+            admin = json.loads(line)["admin"]
+            peer = dict(boot, admin=admin, pid=go.pid)
+            retry = 0
+            started = 0
+            while not stopping.wait(.1):
+                if go.poll() is not None:
+                    return go.returncode != 0
+                if worker is not None and worker.poll() is None:
+                    continue
+                if worker is not None:
+                    worker.stdin.close()
+                    if worker.returncode == 0:
+                        return False
+                    retry = 1 if time.monotonic() - started > 60 else retry + 1
+                    if retry > 5:
+                        raise RuntimeError("management restart limit")
+                    if stopping.wait(min(2 ** (retry - 1), 8)):
+                        return False
+                started = time.monotonic()
+                worker = spawn_worker(args, listener, peer)
+            return False
+        finally:
+            finish(go)
+            if go:
+                go.stdout.close()
+            finish(worker)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--accounts-dir", type=Path, default=ROOT / "accounts")
+    parser.add_argument("--usage-dir", type=Path, default=ROOT / "usage")
+    args = parser.parse_args()
+    args.accounts_dir, args.usage_dir = args.accounts_dir.resolve(), args.usage_dir.resolve()
+    binary = locate_gateway_binary(str(ROOT))
+    if not binary or not (args.usage_dir / "ledger.sqlite3").is_file() or not (args.accounts_dir / "settings.json").is_file():
+        parser.error("requires a Go binary, settings and initialized SQLite ledger")
+    if not 0 < args.port <= 65535:
+        parser.error("invalid port")
+    import wb_data_backup
+    data = wb_data_backup.roots(str(args.accounts_dir), str(args.usage_dir))
+    if wb_data_backup.status(data).get("phase") in ("pending", "applying"):
+        parser.error("pending restore: start wb_proxy.py once with the same data directories before resident mode")
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    for attempt in range(4):
+        if not cycle(args, binary, stop) or stop.wait(1 + attempt):
+            return
+    raise SystemExit("gateway restart limit")
+
+
+if __name__ == "__main__":
+    main()

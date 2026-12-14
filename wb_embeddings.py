@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 
 import wb_accounts
+import wb_go_outbound
 
 #: Upstream path. Not under /v3: the chat catalogue endpoint knows nothing about
 #: embedding models.
@@ -244,9 +245,11 @@ def request(account, model, inputs, timeout=None):
     except Exception:
         pass
     try:
-        resp = wb_accounts.urlopen(
-            req, timeout=timeout or DEFAULT_TIMEOUT,
-            proxy=getattr(account, "proxy", "") or "")
+        timeout = timeout or DEFAULT_TIMEOUT
+        proxy = getattr(account, "proxy", "") or ""
+        resp = wb_go_outbound.urlopen(
+            req, kind="embeddings", timeout=timeout, proxy=proxy,
+            fallback=lambda: wb_accounts.urlopen(req, timeout=timeout, proxy=proxy))
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
             raise EmbeddingError(

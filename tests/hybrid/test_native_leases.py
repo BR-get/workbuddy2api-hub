@@ -119,6 +119,30 @@ class NativeLeases(unittest.TestCase):
         marker = json.loads(data)
         self.assertEqual((marker["request_id"], marker["epoch"]), ("req", "first"))
 
+    def test_legacy_key_waiting_across_minute(self):
+        import wb_settings
+        entry = dict(self.key, key="synthetic", name="legacy", enabled=True)
+        with patch.object(wb_settings, "load", return_value={"api_keys": [entry]}):
+            with patch.object(wb_settings.wb_time, "strftime", return_value="2026/12/14 09:59"):
+                self.key = wb_settings.match_api_key(self.root, "synthetic")
+            with patch.object(wb_settings.wb_time, "strftime", return_value="2026/12/14 10:00"):
+                current = wb_settings.match_api_key(self.root, "synthetic")
+        self.assertNotEqual(current["created_at"], self.key["created_at"])
+        self.proxy.identify_key.return_value = current
+        self.prepare()
+        self.control.rpc("finish", self.finish)
+        self.assert_settled_once()
+
+    def test_changed_key_policy_rejected_before_send(self):
+        for field, value in (("accounts", ["other"]), ("models", ["other"]),
+                             ("concurrency_limit", 1), ("key", "changed"), ("enabled", False)):
+            with self.subTest(field=field):
+                self.proxy.identify_key.return_value = dict(self.key, **{field: value})
+                _, response = self.control.rpc("prepare", self.request)
+                self.assertEqual(response["status"], 403)
+                self.assertFalse(self.control.live)
+                self.assertEqual(self.db.hybrid_counts(), dict(pending=0, unresolved=0))
+
     def test_disabled_account_cannot_acquire_lease(self):
         self.account.enabled = False
         _, reply = self.control.rpc("prepare", self.request)
@@ -273,6 +297,187 @@ class NativeLeases(unittest.TestCase):
         self.assertEqual(self.control.rpc("finish", self.finish)[0], 409)
         self.assert_released()
         self.assert_unknown()
+
+    def test_m7_close_cancels_waiting_admission_and_is_repeatable(self):
+        waiting = threading.Event()
+
+        def wait_for_cancel(handler):
+            waiting.set()
+            if not handler._native_cancelled.wait(3):
+                raise AssertionError("close did not wake admission")
+            handler._json(503, {"error": "cancelled"})
+
+        with patch.object(self.proxy.Handler, "do_POST", wait_for_cancel), ThreadPoolExecutor(1) as pool:
+            task = pool.submit(self.control.rpc, "prepare", self.request)
+            self.assertTrue(waiting.wait(2))
+            self.control.close()
+            self.assertEqual(task.result(timeout=2)[1]["decision"], "reject")
+        self.control.close()
+        self.assertFalse(self.control.live)
+        self.assertFalse(self.control.worker.is_alive())
+        self.assertEqual(self.db.hybrid_counts(), dict(pending=0, unresolved=0))
+        self.assertEqual(self.control.rpc("prepare", self.request)[1]["status"], 503)
+
+    def test_m7_close_waits_for_in_progress_finish(self):
+        self.prepare()
+        writing, resume = threading.Event(), threading.Event()
+        commit = self.db.hybrid_commit
+
+        def hold(*args):
+            writing.set()
+            self.assertTrue(resume.wait(4))
+            return commit(*args)
+
+        with patch.object(self.db, "hybrid_commit", hold), ThreadPoolExecutor(2) as pool:
+            task = pool.submit(self.control.rpc, "finish", self.finish)
+            try:
+                self.assertTrue(writing.wait(2))
+                close = pool.submit(self.control.close)
+                self.assertTrue(self.control.stop.wait(2))
+                self.assertFalse(close.done())
+            finally:
+                resume.set()
+            self.assertEqual(task.result(timeout=3)[1]["status"], "committed")
+            close.result(timeout=3)
+        self.control.close()
+        self.assert_settled_once()
+
+    def test_m7_old_close_cannot_fence_replacement(self):
+        replacement = self.start_control("second")
+        request = dict(self.request, epoch="second")
+        plan = replacement.rpc("prepare", request)[1]
+        self.assertEqual(plan["decision"], "native")
+        self.control.close()
+        self.control.close()
+        self.assertEqual(self.db.hybrid_counts(), dict(pending=1, unresolved=0))
+        msg = dict(request_id="req", lease_id=plan["lease_id"], attempt_id=plan["attempt_id"],
+                   epoch="second", outcome="failed", status=502, sub_seq=0, gateway_event_id="req:0")
+        self.assertEqual(replacement.rpc("finish", msg)[1]["status"], "committed")
+        self.assertEqual(self.rows()[0]["outcome"], "failed")
+
+    def test_m7_replay_requires_current_authorization(self):
+        self.prepare()
+        self.proxy.identify_key.return_value = None
+        replay = self.control.rpc("prepare", self.request)[1]
+        self.assertEqual(replay["decision"], "reject")
+        self.assertNotIn("upstream", replay)
+        self.proxy.admitted.assert_called_once()
+        self.control.rpc("finish", self.finish)
+        self.assert_settled_once()
+
+    def test_m7_retry_ack_replay_and_stale_attempt(self):
+        self.prepare()
+        second = Mock(uid="second", realm="cn", enabled=True, proxy="")
+        self.proxy.key_open_kwargs.return_value = {}
+
+        def select(payload, **options):
+            self.assertEqual(options["extra_exclude"], {"synthetic"})
+            options["native_prepare"](payload, None, second, "mock", "",
+                                      "http://127.0.0.1:1/unused", {}, b"{}", 10, 30)
+
+        self.proxy.open_upstream.side_effect = select
+        retry = dict(self.identity, first_content_emitted=False, first_chunk_emitted=False,
+                     stage=1, error_kind="http_error", http_status=503)
+        for key in ("first_content_emitted", "first_chunk_emitted"):
+            reply = self.control.rpc("retry_decision", dict(retry, **{key: True}))[1]
+            self.assertEqual(reply["decision"], "stop")
+        plan = self.control.rpc("retry_decision", retry)[1]
+        self.assertEqual(plan["decision"], "native")
+        self.assertNotEqual(plan["attempt_id"], self.identity["attempt_id"])
+        self.assertEqual(self.control.rpc("retry_decision", retry), (200, plan))
+        self.proxy.open_upstream.assert_called_once()
+        self.proxy.account_slot_release.assert_called_once_with(self.account)
+        self.assertEqual(self.control.rpc("finish", self.finish)[0], 409)
+        self.assertEqual(self.control.rpc("cancel", self.identity)[0], 409)
+        final = dict(self.finish, attempt_id=plan["attempt_id"])
+        self.assertEqual(self.control.rpc("finish", final)[1]["status"], "committed")
+        self.assertEqual(self.control.rpc("finish", final)[1]["status"], "already_committed")
+        self.assertTrue(self.proxy.record_usage.call_args.kwargs["auto_retry"])
+        self.assertEqual(self.proxy.account_slot_release.call_count, 2)
+        self.proxy.account_slot_release.assert_called_with(second)
+        self.proxy._release_key_slot.assert_called_once()
+        self.proxy._chat_slots.release.assert_called_once()
+        self.account.consume_credit.assert_not_called()
+        second.consume_credit.assert_called_once_with(0.125)
+        self.assertEqual([r["account"] for r in self.rows()], ["second"])
+
+    def test_m7_finish_fault_pins_digest_and_deadline(self):
+        self.prepare()
+        with patch.object(self.db, "hybrid_commit", side_effect=sqlite3.OperationalError("fault")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.control.rpc("finish", self.finish)
+        deadline = self.control.live["req"].deadline
+        self.assertTrue(self.control.blocked)
+        self.assertEqual(self.control.rpc("renew", dict(self.identity, seq=1))[0], 409)
+        self.assertEqual(self.control.rpc("finish", dict(self.finish, usage={}))[0], 409)
+        self.assertEqual(self.control.live["req"].deadline, deadline)
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.control.rpc("finish", self.finish)[1]["status"], "committed")
+        self.assert_settled_once()
+
+    def test_m7_cancel_before_send_fault_is_not_acknowledged(self):
+        self.prepare()
+        cancel = dict(request_id="req", epoch="first")
+        with patch.object(self.db, "hybrid_commit", side_effect=sqlite3.OperationalError("fault")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.control.rpc("cancel", cancel)
+        self.assertTrue(self.control.blocked)
+        self.assertEqual(self.control.rpc("finish", self.finish)[0], 409)
+        self.assertEqual(self.control.rpc("cancel", cancel), (200, dict(ok=True)))
+        self.assert_released()
+        self.assertEqual([r["outcome"] for r in self.rows()], ["client_aborted"])
+
+    def test_m7_failed_plan_construction_releases_only_candidate(self):
+        self.proxy.egress_exit.side_effect = ValueError("synthetic")
+        plan = self.control.rpc("prepare", self.request)[1]
+        self.assertEqual((plan["decision"], plan["status"]), ("reject", 503))
+        self.assertEqual(self.db.hybrid_counts(), dict(pending=0, unresolved=0))
+        self.assertFalse(self.control.live)
+        self.proxy.account_slot_release.assert_called_once_with(self.account)
+
+    def test_m7_post_commit_balance_fault_keeps_quota_and_replay_safe(self):
+        self.prepare()
+        self.account.consume_credit.side_effect = RuntimeError("balance fault")
+        with self.assertRaisesRegex(RuntimeError, "balance fault"):
+            self.control.rpc("finish", self.finish)
+        self.assertTrue(self.control.blocked)
+        self.assertEqual(self.control.rpc("finish", self.finish)[1]["status"], "already_committed")
+        self.assert_released()
+        self.account.consume_credit.assert_called_once_with(0.125)
+        self.proxy._after_usage_commit.assert_called_once()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_m7_recovered_generation_refuses_stale_plans(self):
+        self.prepare()
+        replacement = self.start_control("second")
+        self.assertTrue(replacement.blocked)
+        self.assertEqual(self.control.rpc("prepare", self.request)[1]["decision"], "reject")
+        self.assertEqual(self.control.rpc("renew", dict(self.identity, seq=1))[0], 409)
+        self.control.close()
+        self.assert_unknown()
+        self.assert_released()
+
+    def test_m7_local_responses_tools_delegate_before_dispatch(self):
+        self.control.routes = ["responses"]
+        self.proxy.local_web_tools_enabled.return_value = True
+
+        def admission(handler):
+            handler._native_prepare({}, {"tools": [{"type": "function", "name": "web_search"}]},
+                                    None, False)
+
+        with patch.object(self.proxy.Handler, "do_POST", admission):
+            _, result = self.control.rpc("prepare", dict(self.request, route="/v1/responses"))
+        self.assertEqual(result, dict(decision="delegate", reason="local_web_tools"))
+        self.assertFalse(self.control.live)
+        self.assertEqual(self.db.hybrid_counts(), dict(pending=0, unresolved=0))
+
+    def test_m7_release_failure_does_not_strand_other_slots(self):
+        self.prepare()
+        self.proxy.account_slot_release.side_effect = RuntimeError("synthetic")
+        self.control.close()
+        self.assert_released()
+        self.assert_unknown()
+        self.proxy.log.assert_called_once_with("hybrid slot release failed", level="ERROR")
 
     def test_renew_identity_sequence_and_expiry(self):
         self.prepare()

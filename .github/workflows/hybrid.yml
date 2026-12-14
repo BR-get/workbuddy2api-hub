@@ -45,12 +45,12 @@ jobs:
           persist-credentials: false
       - name: Compare golden responses and route hits on loopback
         run: |
-          python tests/hybrid/run_matrix.py --engines baseline,python,passthrough,go \
+          python tests/hybrid/run_matrix.py --engines baseline,python,go \
             --baseline-dir "$GITHUB_WORKSPACE/baseline261" --seed 260 --out "$RUNNER_TEMP/matrix"
       - name: Reconcile each synthetic ledger with mock usage
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: |
-          for engine in baseline python passthrough go; do
+          for engine in baseline python go; do
             python tests/hybrid/reconcile.py --strict --input "$RUNNER_TEMP/matrix/$engine"
           done
 
@@ -76,15 +76,17 @@ jobs:
         run: |
           set -euo pipefail
           cid=
+          accounts=$(docker volume create)
+          usage=$(docker volume create)
           cleanup() {
             if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null; fi
           }
-          trap cleanup EXIT
-          for engine in python go; do
+          trap 'cleanup; docker volume rm "$accounts" "$usage" >/dev/null' EXIT
+          for engine in python go python; do
             options=()
             if [[ "$engine" == go ]]; then options+=(-e WB_GATEWAY_ENGINE=go); fi
             cid=$(docker run -d --network none --health-interval 2s \
-              --tmpfs /app/accounts --tmpfs /app/usage --tmpfs /app/subbridge-data \
+              -v "$accounts:/app/accounts" -v "$usage:/app/usage" --tmpfs /app/subbridge-data \
               -e PORT=18080 -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 \
               -e WB_GATEWAY_TEST_STATUS_FILE=/tmp/gateway-status.json \
               "${options[@]}" wb-hybrid:test)
@@ -100,6 +102,14 @@ jobs:
             docker exec -i "$cid" python - "$engine" <<'PY'
           import json, os, pathlib, sys, time, urllib.request
           engine = sys.argv[1]
+          marker = pathlib.Path("/app/accounts/.hybrid-fixture")
+          ledger = pathlib.Path("/app/usage/ledger.sqlite3")
+          assert ledger.stat().st_size > 0
+          if engine == "go":
+              assert marker.read_text() == "python"
+          elif marker.exists():
+              assert marker.read_text() == "go"
+          marker.write_text(engine)
           with urllib.request.urlopen("http://127.0.0.1:18080/health", timeout=3) as response:
               assert response.status == 200
           status = pathlib.Path(os.environ["WB_GATEWAY_TEST_STATUS_FILE"])
@@ -111,6 +121,9 @@ jobs:
                   if status.exists():
                       snapshot = json.loads(status.read_text())
                       if snapshot.get("active_engine") == "go" and snapshot.get("ok"):
+                          assert snapshot["mode"] == "native"
+                          assert set(snapshot["native_routes"]) == {"chat", "responses", "messages"}
+                          assert snapshot["outbound_errors"] == 0
                           assert pathlib.Path(f"/proc/{snapshot['generation']}/exe").samefile(gateway)
                           break
                   time.sleep(0.1)
@@ -120,6 +133,8 @@ jobs:
               assert not status.exists()
               assert not any(p.resolve() == gateway for p in pathlib.Path("/proc").glob("[0-9]*/exe"))
           PY
+            docker stop -t 40 "$cid" >/dev/null
+            [[ $(docker inspect -f '{{.State.ExitCode}}' "$cid") == 0 ]]
             cleanup
             cid=
           done

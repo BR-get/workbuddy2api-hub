@@ -250,3 +250,38 @@ func TestResponsesMissingUsageAndEarlyFailure(t *testing.T) {
 		t.Fatal("unexpected success on upstream error")
 	}
 }
+
+func TestResponsesPrintedAndLegacyCalls(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		body, events := runResponseTest(t, nativePlan{Stream: stream}, responseTestInput("stop", responseObject{"reasoning_content": "check"}, responseObject{"content": "before <"}, responseObject{"content": printedWeather[1:]}))
+		if strings.Contains(chatString(body["output_text"]), "DSML") {
+			t.Fatal(body)
+		}
+		calls := 0
+		for _, v := range chatList(body["output"]) {
+			item := chatMap(v)
+			if item["type"] == "function_call" {
+				calls++
+				if item["name"] != "weather" || chatTestObject(t, []byte(chatString(item["arguments"])))["city"] != "上海" {
+					t.Fatal(item)
+				}
+			}
+		}
+		if calls != 1 {
+			t.Fatal(body)
+		}
+		for _, v := range events {
+			data := chatMap(chatMap(v)["data"])
+			if data["type"] == "response.output_text.delta" && strings.Contains(chatString(data["delta"]), "DSML") {
+				t.Fatal(data)
+			}
+		}
+	}
+	body, _ := runResponseTest(t, nativePlan{}, responseTestInput("function_call",
+		responseObject{"function_call": responseObject{"name": "search", "arguments": "{"}},
+		responseObject{"function_call": responseObject{"name": "search", "arguments": "}"}}))
+	item := chatMap(chatList(body["output"])[0])
+	if item["name"] != "search" || item["arguments"] != "{}" {
+		t.Fatal(item)
+	}
+}
