@@ -4,6 +4,7 @@ import time
 import wb_codearts
 import wb_raccoon
 import wb_realm_fallback
+from wb_usage_events import codearts_blocked_response
 
 
 def initialize(runtime):
@@ -33,6 +34,8 @@ class ProviderRoutes:
     def _codearts_error(self, model, exc, t_start, realm):
         """把 CodeArts 异常落一条用量行，再回一个可读的 OpenAI 错误。"""
         elapsed = int((time.time() - t_start) * 1000)
+        if isinstance(exc, wb_codearts.CodeArtsContentBlocked):
+            return codearts_blocked_response(self, model, exc, t_start, self._key_id())
         err_type = "invalid_request_error"
         reset_at = None
         if isinstance(exc, wb_codearts.CodeArtsBadRequest):
@@ -125,6 +128,9 @@ class ProviderRoutes:
                 realm=served_realm, effort=effort, allow_web_tools=False)
 
     def _codearts_anthropic_error(self, model, exc, t_start, realm):
+        if isinstance(exc, wb_codearts.CodeArtsContentBlocked):
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="messages")
         reset_at = None
         if isinstance(exc, wb_codearts.CodeArtsBadRequest):
             status, etype = 400, "invalid_request_error"
@@ -329,6 +335,9 @@ class ProviderRoutes:
             return self._raccoon_anthropic_error(model, exc, t_start, "raccoon")
         except app.RateLimited as exc:
             return self._anthropic_rate_limited(exc)
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="messages")
         except Exception as exc:
             message = str(exc)
             app.record_error(model, 502, message,

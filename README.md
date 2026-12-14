@@ -308,6 +308,9 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ### Unreleased
 
+- **M20.9 传统布局**。在概览显示实时负载、用量趋势和账号概况，切换到模型或请求页时隐藏。账号列表在刷新和翻页时沿用全表排序。参考 [#107](https://github.com/niyouqianma/workbuddy2api-hub/pull/107)。
+- **CodeArts 审核拒答**。Go 和 Python 对明确的 81011 拒答返回 403，不换号、不重试、不触发账号冷却。若已开始流式输出，发送错误事件并在用量账本记录 403。诊断仅使用固定说明和错误码，不额外保存请求正文或对话预览。参考 [#108](https://github.com/niyouqianma/workbuddy2api-hub/pull/108)。
+
 - **M20.8 三种升级方式**。Windows 停服后可将完整包解压到原位置并使用原启动脚本。便携版在线更新会先校验安装包、备份程序和数据，再重启并核验版本。Docker 可保留原挂载并指定目标镜像。首次进入旧数据目录时登录面板选择是否启用 Go。[升级步骤和回退说明](docs/hybrid/Report-M20.8.md)
 
 - **M20.7 旧版升级向导**。使用统一入口启动旧数据目录，登录后可查看账号数、历史请求、Token、积分和备份。已有 SQLite 可直接启用 Go，JSONL 可确认转换，或稍后处理、保留 Python。详见[操作与回退说明](docs/hybrid/Report-M20.7.md)。

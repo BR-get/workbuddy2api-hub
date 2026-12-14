@@ -5,7 +5,9 @@ import time
 import urllib.error
 import urllib.request
 import wb_accounts
+import wb_codearts
 import wb_realm_fallback
+from wb_usage_events import codearts_blocked_response
 import wb_webtools
 
 
@@ -173,6 +175,9 @@ class ResponsesRoutes:
         """
         try:
             chat_obj = app.aggregate_stream(upstream, model, None)
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="responses")
         except Exception as exc:
             app.record_error(model, 502, "compaction failed: %s" % exc,
                          elapsed_ms=int((time.time() - t_start) * 1000),
@@ -311,6 +316,10 @@ class ResponsesRoutes:
                          fp=fp, account=account.uid, realm=realm,
                          outcome="client_aborted", key=self._key_id(), effort=effort)
             return
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="responses",
+                streaming=True, usage=holder.get("usage"), first_ms=first_ms)
         except Exception as exc:
             wall = int((time.time() - t_start) * 1000)
             app.record_error(model, 502, "stream aborted: %s" % exc,
@@ -370,6 +379,9 @@ class ResponsesRoutes:
         while True:
             try:
                 chat_obj = app.aggregate_stream(upstream, model, None)
+            except wb_codearts.CodeArtsContentBlocked as exc:
+                return codearts_blocked_response(
+                    self, model, exc, t_start, self._key_id(), protocol="responses")
             except Exception as exc:
                 status = 400 if isinstance(exc, app.StreamRequestError) else 502
                 app.record_error(model, status, str(exc),

@@ -477,6 +477,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	var written deepWriter
 	written.ResponseWriter = w
 	status := 503
+	blocked := false
 	started := false
 	terminal := false
 	d.active.Add(1)
@@ -487,8 +488,12 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			d.store.Unresolved(rid)
 		}
 		if lease != nil && lease != last {
-			lease.Release(status)
-			d.persistCooldown()
+			if blocked {
+				lease.Release(0) // neutral: release slots without changing account health
+			} else {
+				lease.Release(status)
+				d.persistCooldown()
+			}
 		}
 	}()
 	var usage map[string]any
@@ -611,6 +616,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			}
 			if provider {
 				usage, status, err = g.deepProvider(&written, r, a, routeName, body, model)
+				blocked = errors.Is(err, errContentBlocked)
 			} else {
 				usage, status, err = g.deepMedia(&written, r, a, model)
 			}
@@ -685,6 +691,12 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		kind = "embedding"
 	}
 	row := deepRow(rid, lease, model, requested, kind, outcome, status, usage, start, first, streaming, len(input.Exclude) > 0)
+	failureMessage := "upstream request failed"
+	if blocked && outcome == "failed" {
+		failureMessage = errContentBlocked.Error()
+		row["message"] = failureMessage
+		row["error_code"] = "81011"
+	}
 	if err = d.store.Commit(rid, row); err != nil {
 		if written.status == 0 || streaming {
 			nativeError(streamWriter{w}, bucket, 503, written.status != 0, "settlement unavailable")
@@ -705,7 +717,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	d.settled.Add(1)
 	if outcome != "completed" {
 		if outcome != "client_aborted" {
-			nativeError(streamWriter{w}, bucket, status, written.status != 0, "upstream request failed")
+			nativeError(streamWriter{w}, bucket, status, written.status != 0, failureMessage)
 		}
 		return
 	}

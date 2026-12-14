@@ -70,6 +70,7 @@ type providerStream struct {
 	pending              []byte
 	usage                providerObject
 	done, finished, seen bool
+	blocked              bool
 	status               int
 }
 
@@ -102,6 +103,10 @@ func (p *providerStream) Read(dst []byte) (int, error) {
 						p.usage[k] = v
 					}
 				}
+			}
+			if p.realm == "codearts" && codeArtsBlocked(obj) {
+				p.blocked = true
+				return 0, errContentBlocked
 			}
 			if status := providerFailure(obj); status != 0 {
 				p.status = status
@@ -148,12 +153,17 @@ func (p *providerStream) next() (providerObject, bool, error) {
 		return obj, true, err
 	}
 	var payload []byte
+	errorEvent := false
 	for p.lines.Scan() {
 		line := bytes.TrimSpace(p.lines.Bytes())
-		if len(line) == 0 && len(payload) > 0 {
+		if len(line) == 0 && (len(payload) > 0 || errorEvent) {
 			return nil, false, errProviderReply
 		}
 		if bytes.HasPrefix(line, []byte("event:")) && strings.TrimSpace(string(line[6:])) == "error" {
+			if p.realm == "codearts" {
+				errorEvent = true
+				continue
+			}
 			return nil, false, errProviderReply
 		}
 		data, ok := bytes.CutPrefix(line, []byte("data:"))
@@ -164,7 +174,7 @@ func (p *providerStream) next() (providerObject, bool, error) {
 		if len(data) == 0 {
 			continue
 		}
-		if len(payload) == 0 && bytes.Equal(data, []byte("[DONE]")) {
+		if !errorEvent && len(payload) == 0 && bytes.Equal(data, []byte("[DONE]")) {
 			return nil, true, nil
 		}
 		if len(payload)+len(data) > 8<<20 {
@@ -176,6 +186,9 @@ func (p *providerStream) next() (providerObject, bool, error) {
 		}
 		var obj providerObject
 		if json.Unmarshal(payload, &obj) == nil && obj != nil {
+			if errorEvent && !codeArtsBlocked(obj) {
+				return nil, false, errProviderReply
+			}
 			return obj, false, nil
 		}
 		// Multi-line SSE data fields are joined with LF, never concatenated

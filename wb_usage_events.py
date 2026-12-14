@@ -2,6 +2,7 @@
 
 import json
 import time
+import wb_codearts
 import wb_keyquota
 import wb_pricing
 import wb_time
@@ -466,6 +467,33 @@ def _persist_usage(row, fail_label):
         app.log("%s: %s" % (fail_label, exc))
 
 
+def codearts_blocked_response(handler, model, exc, t_start, key_id, *,
+                              protocol="chat", streaming=False, usage=None, first_ms=None):
+    """Only the fixed diagnosis and the canonical code enter the usage ledger."""
+    message = str(exc)
+    app.record_error(model, 403, message, elapsed_ms=int((time.time() - t_start) * 1000),
+                     account=exc.account_uid, key=key_id, realm="codearts",
+                     error_code="81011", stream=streaming, usage=usage, ttft_ms=first_ms)
+    if not streaming:
+        if protocol == "messages":
+            return handler._anthropic_error(403, message, "permission_error")
+        return handler._error(403, message)
+    # HTTP headers have already been committed. End with one protocol error,
+    # without emitting a successful finish or attempting to reopen upstream.
+    if protocol == "messages":
+        frame = app.anthropic_sse_frame("error", {"error": {
+            "type": "permission_error", "message": message, "code": exc.code}})
+    elif protocol == "responses":
+        frame = app.responses_stream_error_frame(message, code=exc.code)
+    else:
+        frame = app.chat_stream_error_frame(message, code=exc.code)
+    try:
+        handler.wfile.write(frame)
+        handler.wfile.flush()
+    except OSError:
+        pass
+
+
 def upstream_failure_response(handler, model, exc, t_start, key_id=None):
     """一次上游失败的统一出口：先定状态码，再落盘，最后回客户端。
 
@@ -477,6 +505,8 @@ def upstream_failure_response(handler, model, exc, t_start, key_id=None):
     两条链路（`/v1/responses`、`/v1/chat/completions`）原本各写一遍同样的
     判断；收到这里后，状态码只有一个决定点，用量行与客户端看到的是同一个。
     """
+    if isinstance(exc, wb_codearts.CodeArtsContentBlocked):
+        return codearts_blocked_response(handler, model, exc, t_start, key_id)
     message = str(exc)
     # 上游 400/422 是「这个请求本身不对」（模型名该出口不认识、参数非法），
     # 换账号也修不好，把它报成 502 只会让客户端以为链路故障、反复重试。
@@ -517,7 +547,8 @@ def upstream_failure_response(handler, model, exc, t_start, key_id=None):
 def record_error(model, status, message, elapsed_ms=None, account=None,
                  usage=None, stream=None, ttft_ms=None, gen_ms=None, fp=None,
                  outcome="failed", key=None, realm=None, proxy_slot=None,
-                 proxy_exit=None, kind="chat", request_id=None, auto_retry=False):
+                 proxy_exit=None, kind="chat", request_id=None, auto_retry=False,
+                 error_code=None):
     """Record one failed request as exactly one JSONL row.
 
     Passing the account uid records which account the request was bound to, so
@@ -549,6 +580,8 @@ def record_error(model, status, message, elapsed_ms=None, account=None,
         "message": str(message)[:200],
         "elapsed_ms": elapsed_ms,
     }
+    if error_code:
+        row["error_code"] = error_code
     if stream is not None:
         row["stream"] = bool(stream)
     if request_id:

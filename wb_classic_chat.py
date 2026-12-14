@@ -10,8 +10,10 @@ import urllib.error
 import urllib.request
 import uuid
 import wb_accounts
+import wb_codearts
 import wb_egress
 import wb_realm_fallback
+from wb_usage_events import codearts_blocked_response
 import wb_settings
 import wb_upstream_pool
 
@@ -459,6 +461,10 @@ class ChatRoutes:
                              fp=fp, account=account.uid, realm=realm,
                              outcome="client_aborted", key=self._key_id(), effort=effort)
                 return
+            except wb_codearts.CodeArtsContentBlocked as exc:
+                return codearts_blocked_response(
+                    self, model, exc, t_start, self._key_id(),
+                    streaming=True, usage=last_usage, first_ms=first_ms)
             except Exception as exc:
                 # Upstream quit mid-stream (timeout, incomplete read, ...).
                 # The client would otherwise get a truncated stream with no
@@ -626,6 +632,9 @@ class ChatRoutes:
         body_timer.start()
         try:
             result = app.aggregate_stream(upstream, model, None)
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="chat")
         except Exception as exc:
             status = 400 if isinstance(exc, app.StreamRequestError) else 502
             if status == 502 and egress_on and egress_key:

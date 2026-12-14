@@ -4,7 +4,9 @@ import time
 import urllib.error
 import urllib.request
 import wb_accounts
+import wb_codearts
 import wb_realm_fallback
+from wb_usage_events import codearts_blocked_response
 
 
 def initialize(runtime):
@@ -145,6 +147,9 @@ class MessagesRoutes:
                          key=self._key_id())
             return self._anthropic_error(exc.code,
                                          "upstream %s: %s" % (exc.code, detail))
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="messages")
         except Exception as exc:
             message = str(exc)
             # 池空的真实文案是 "no usable account for realm ..."；只匹配
@@ -186,6 +191,9 @@ class MessagesRoutes:
                          fp=fp, account=account.uid, realm=realm,
                          key=self._key_id(), effort=effort)
             return self._json(200, result)
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="messages")
         except Exception as exc:
             wall = int((time.time() - t_start) * 1000)
             status = 400 if isinstance(exc, app.StreamRequestError) else 502
@@ -228,6 +236,10 @@ class MessagesRoutes:
                          fp=fp, account=account.uid, realm=realm,
                          outcome="client_aborted", key=self._key_id(), effort=effort)
             return
+        except wb_codearts.CodeArtsContentBlocked as exc:
+            return codearts_blocked_response(
+                self, model, exc, t_start, self._key_id(), protocol="messages",
+                streaming=True, usage=holder.get("usage"), first_ms=first_ms)
         except Exception as exc:
             wall = int((time.time() - t_start) * 1000)
             app.record_error(model, 502, "messages stream aborted: %s" % exc,

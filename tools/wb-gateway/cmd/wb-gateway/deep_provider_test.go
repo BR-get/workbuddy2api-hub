@@ -272,3 +272,50 @@ func TestDeepProviderClientCancellation(t *testing.T) {
 		t.Fatal("upstream not cancelled")
 	}
 }
+
+func TestCodeArtsModeration(t *testing.T) {
+	const rejection = `{"error_code":"InferHub.ModelArts.81011.403","error_msg":"private diagnostic"}`
+	for _, tc := range []struct {
+		name             string
+		http             int
+		mime, wire       string
+		status           int
+		blocked, started bool
+	}{
+		{"http", 403, "application/json", rejection, 403, true, false},
+		{"http400", 400, "application/json", rejection, 403, true, false},
+		{"numeric", 200, "application/json", "{\"code\":81011}", 403, true, false},
+		{"nested", 200, "application/json", "{\"error\":{\"code\":\"81011\"}}", 403, true, false},
+		{"sse", 200, "text/event-stream", "data: " + rejection + "\n\n", 403, true, false},
+		{"event", 200, "text/event-stream", "event: error\ndata: " + rejection + "\n\n", 403, true, false},
+		{"late", 200, "text/event-stream", "data: {\"delta\":{\"content\":\"hello\"}}\n\ndata: " + rejection + "\n\n", 403, true, true},
+		{"ordinary", 403, "application/json", "{\"code\":\"access-denied\"}", 403, false, false},
+		{"different", 200, "application/json", "{\"error_code\":\"1810112\"}", 502, false, false},
+		{"text", 200, "application/json", "{\"error_msg\":\"81011\",\"code\":\"other\"}", 502, false, false},
+		{"other-event", 200, "text/event-stream", "event: error\ndata: {\"text\":\"private diagnostic\"}\n\n", 502, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			g, a := providerFixture(t, "codearts", func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", tc.mime)
+				w.WriteHeader(tc.http)
+				io.WriteString(w, tc.wire)
+			})
+			body := providerInput(t, providerChatFixture)
+			body["stream"] = true
+			w := httptest.NewRecorder()
+			_, status, err := g.deepProvider(w, httptest.NewRequest("POST", "/", nil), a, "chat", body, "glm")
+			if status != tc.status || err == nil || errors.Is(err, errContentBlocked) != tc.blocked || calls.Load() != 1 || (w.Body.Len() > 0) != tc.started {
+				t.Fatalf("status %d err %v calls %d bytes %d", status, err, calls.Load(), w.Body.Len())
+			}
+			if strings.Contains(w.Body.String()+err.Error(), "private diagnostic") || strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatal("leak or false success")
+			}
+		})
+	}
+	p := newProviderStream(strings.NewReader(rejection), "raccoon", "application/json")
+	if _, err := io.ReadAll(p); err == nil || p.blocked || p.status != 502 {
+		t.Fatal("classified another provider as CodeArts")
+	}
+}

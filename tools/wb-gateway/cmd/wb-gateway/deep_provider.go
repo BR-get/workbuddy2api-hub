@@ -15,6 +15,22 @@ import (
 	"workbuddy2api-hub/wb-gateway/internal/dispatch"
 )
 
+var errContentBlocked = errors.New("CodeArts content blocked by upstream moderation")
+
+// Only the structured moderation code exempts a rejection from account
+// cooldown. A plain 403 is still an account error.
+func codeArtsBlocked(obj providerObject) bool {
+	for _, fields := range []providerObject{obj, chatMap(obj["error"])} {
+		for _, key := range []string{"error_code", "code"} {
+			switch fields[key] {
+			case "InferHub.ModelArts.81011.403", "81011", float64(81011):
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var errProviderReply = errors.New("invalid upstream provider response")
 
 // Send one request to the configured endpoint. Only the caller handles
@@ -91,6 +107,14 @@ func (g *gateway) deepProvider(w http.ResponseWriter, r *http.Request, account d
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		status = res.StatusCode
+		if realm == "codearts" && route != "embeddings" && (status == 400 || status == 403) {
+			deadline := time.AfterFunc(3*time.Second, func() { cancel(errBody) })
+			obj, readErr := providerJSON(io.LimitReader(res.Body, 64<<10))
+			deadline.Stop()
+			if readErr == nil && codeArtsBlocked(obj) {
+				return nil, http.StatusForbidden, errContentBlocked
+			}
+		}
 		if status < 400 || status > 599 {
 			status = 502
 		}
@@ -142,6 +166,11 @@ func (g *gateway) deepProvider(w http.ResponseWriter, r *http.Request, account d
 		input := newProviderStream(src, realm, res.Header.Get("Content-Type"))
 		result, translateErr := translateNative(plan, input, send)
 		final, usage, err = result.Final, input.usage, translateErr
+		if input.blocked {
+			// If SSE headers are committed, only the error event and ledger
+			// can express the rejection. Never replay to another account.
+			return usage, http.StatusForbidden, errContentBlocked
+		}
 		status = input.status
 	}
 	if err == nil && ctx.Err() == nil {

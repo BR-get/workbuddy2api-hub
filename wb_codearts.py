@@ -242,6 +242,33 @@ class CodeArtsUpstreamError(CodeArtsError):
     """上游 HTTP 200 但 SSE 内嵌业务错误（排队/TPM/模型未注册等）。"""
 
 
+class CodeArtsContentBlocked(CodeArtsUpstreamError):
+    """Terminal request rejection, independent of credential health."""
+    http_status = 403
+    retryable = False
+
+    def __init__(self, message=None, *, code="81011", account_uid=None):
+        super().__init__("CodeArts content blocked by upstream moderation",
+                         status=403, code=code)
+        self.account_uid = account_uid
+
+
+def _check_moderation(payload, acct):
+    if isinstance(payload, bytes):
+        try:
+            payload = json.loads(payload)
+        except (ValueError, RecursionError):
+            return
+    if not isinstance(payload, dict):
+        return
+    for fields in (payload, payload.get("error")):
+        if isinstance(fields, dict):
+            for key in ("error_code", "code"):
+                code = fields.get(key)
+                if code in ("InferHub.ModelArts.81011.403", "81011", 81011):
+                    raise CodeArtsContentBlocked(code=str(code), account_uid=getattr(acct, "uid", None))
+
+
 class CodeArtsServerError(CodeArtsError):
     """上游 HTTP 5xx（如 504 Backend timeout）。
 
@@ -2040,6 +2067,7 @@ class CodeArtsStream(object):
         self.pool = pool
         self._wb_billed_model = model
         self._pending = b""
+        self._closed = False
         self._done = False
         self._finish_sent = False
         self._last_text = ""
@@ -2058,6 +2086,10 @@ class CodeArtsStream(object):
         return False
 
     def close(self):
+        # Both the protocol handler and its outer context can close the stream.
+        if self._closed:
+            return
+        self._closed = True
         try:
             self.raw.close()
         except Exception:
@@ -2172,13 +2204,15 @@ class CodeArtsStream(object):
             if not line:
                 return
             stripped = line.strip()
+            if stripped.startswith(b"{"):
+                _check_moderation(stripped, self.acct)
             if not stripped.startswith(b"data:"):
                 continue
             data = stripped[5:].strip()
             if not data:
                 continue
-            self._pending = line if line.endswith(b"\n") else line + b"\n"
             self._raise_embedded(data)
+            self._pending = line if line.endswith(b"\n") else line + b"\n"
             return
 
     def _raise_embedded(self, data, in_stream=False):
@@ -2191,6 +2225,7 @@ class CodeArtsStream(object):
             return
         if not isinstance(payload, dict):
             return
+        _check_moderation(payload, self.acct)
         code = payload.get("error_code") or payload.get("code")
         if code not in (None, "", 0, "0"):
             message = str(payload.get("error_msg") or payload.get("message")
@@ -2246,6 +2281,8 @@ class CodeArtsStream(object):
             if not line:
                 break
             stripped = line.strip()
+            if stripped.startswith(b"{"):
+                _check_moderation(stripped, self.acct)
             if not stripped.startswith(b"data:"):
                 continue
             data = stripped[5:].strip()
@@ -2800,6 +2837,8 @@ def _client_chat(acct, body, session_key):
                 err = exc.read(ERROR_BODY_MAX)
             except Exception:
                 err = b""
+            if exc.code in (400, 403):
+                _check_moderation(err, acct)
             message = _error_text(err)
             if exc.code in (401, 403):
                 raise CodeArtsAuthError(message, status=exc.code)
@@ -2832,6 +2871,13 @@ def _client_chat(acct, body, session_key):
         stream.seed_credit_baseline(credit_baseline)
         try:
             stream.preflight()
+        except CodeArtsContentBlocked:
+            # open_chat owns the slot until preflight succeeds.
+            try:
+                resp.close()
+            except OSError:
+                pass
+            raise
         except CodeArtsUpstreamError as exc:
             stream.close()
             if _is_concurrency_message(str(exc)):
@@ -2948,7 +2994,7 @@ def open_chat(config, body, session_key=None, allowed_accounts=None):
             acct.mark_model_usable(model)
             pool.bind_session(session_key, acct.uid)
             return stream, acct, used
-        except CodeArtsBadRequest:
+        except (CodeArtsBadRequest, CodeArtsContentBlocked):
             pool.release(acct)
             raise
         except CodeArtsAuthError as exc:
