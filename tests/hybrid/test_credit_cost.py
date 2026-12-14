@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from contextlib import closing
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_credit_cost as cost
 
 

@@ -21,8 +21,8 @@ else:
     from _harness import free_port
     from test_compatibility import request
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+BACKEND = Path(__file__).resolve().parents[2] / "backend"
+sys.path.insert(0, str(BACKEND))
 import wb_upgrade as upgrade
 
 
@@ -154,7 +154,7 @@ class Upgrade(unittest.TestCase):
     def server(self, env):
         env.pop("WB_GATEWAY_ENGINE", None)
         env.update(self.env)
-        args = [sys.executable, "-X", "utf8", str(ROOT / "wb_upgrade.py"),
+        args = [sys.executable, "-X", "utf8", str(BACKEND / "wb_upgrade.py"),
                 "--port", str(self.port), "--accounts-dir", str(self.a), "--usage-dir", str(self.u)]
         with (self.base / "sample.log").open("wb") as log, subprocess.Popen(
                 args, cwd=self.base, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
@@ -183,7 +183,7 @@ class Upgrade(unittest.TestCase):
             with self.server(env):
                 headers = self.login("go")
                 import wb_update_portable as portable
-                version = portable._served_version(ROOT / "wb_proxy.py")
+                version = portable._served_version(BACKEND / "wb_proxy.py")
                 self.assertTrue(version)
                 self.assertTrue(portable.wait_health(self.port, timeout=3, expect_version=version))
                 self.assertTrue(request(self, route, headers=headers)[1]["upgrade"]["backup"])

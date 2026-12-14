@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_data_backup as backup
 import wb_ledger
 import wb_upgrade_backup as upgrade

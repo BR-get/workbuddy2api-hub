@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _harness import ROOT, build_synthetic_env
+from _harness import BACKEND, build_synthetic_env
 import wb_gateway_control as control
 import wb_gateway_policy as policy
 
@@ -82,12 +82,12 @@ class ManagedWorker(unittest.TestCase):
         env.update(WB_RESIDENT_WORKER="1", WB_GO_PARENT="1", WB_GATEWAY_DEEP="1",
                    WB_GATEWAY_NATIVE_ROUTES="chat,responses,messages", PYTHONPATH=root,
                    WB_GATEWAY_BIN=str(Path(root, "missing")))
-        args = [sys.executable, "-X", "utf8", "-u", str(Path(ROOT, "wb_proxy.py")),
+        args = [sys.executable, "-X", "utf8", "-u", str(Path(BACKEND, "wb_proxy.py")),
                 "--host", LOCAL, "--port", str(admin.server_port),
                 "--accounts-dir", accounts, "--usage-dir", usage, "--gateway-engine", "go"]
         with tempfile.TemporaryFile() as logs, subprocess.Popen(
                 args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=logs, cwd=ROOT) as worker:
+                stderr=logs, cwd=BACKEND) as worker:
             admin.worker_pid = worker.pid
             try:
                 info = dict(epoch=EPOCH, ipc_token=TOKEN, pid=os.getpid(), admin=url,

@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+BACKEND = ROOT / "backend"
+sys.path.insert(0, str(BACKEND))
 BAT = ("start-wb-proxy", "start-wb-proxy-visible", "start-wb-proxy-lan",
        "start-wb-proxy-lan-visible", "restart-wb-proxy", "start-workbuddy-all",
        "start-go-panel")
@@ -39,12 +41,13 @@ class Package(unittest.TestCase):
         files = (ROOT / "release/portable.txt").read_text(encoding="utf8").splitlines()
         for name in [n + ".bat" for n in BAT] + ["wb_upgrade.py", "wb_proxy.py", "console_tail.py"]:
             self.assertIn(name, files)
-            self.assertTrue((ROOT / name).is_file())
+            source = BACKEND if name.endswith(".py") else ROOT
+            self.assertTrue((source / name).is_file())
 
     def test_health_signatures(self):
         deps = ("wb_accounts", "wb_identity", "wb_pricing")
         with patch.dict(sys.modules, dict.fromkeys(deps, SimpleNamespace())):
-            cli = runpy.run_path(str(ROOT / "wb_gateway_cli.py"))
+            cli = runpy.run_path(str(BACKEND / "wb_gateway_cli.py"))
         args = SimpleNamespace(host="127.0.0.1", port=25347)
         app = SimpleNamespace(_SilentListener=cli["_SilentListener"], launcher_hint=str, port_owner_hint=str)
         cli["initialize"](app)
@@ -64,7 +67,7 @@ class Package(unittest.TestCase):
     def test_hidden_go_subprocess(self):
         deps = ("wb_data_backup", "wb_gateway_supervisor", "wb_ledger", "wb_settings", "wb_usage_io")
         with patch.dict(sys.modules, dict.fromkeys(deps, SimpleNamespace())):
-            upgrade = runpy.run_path(str(ROOT / "wb_upgrade.py"))
+            upgrade = runpy.run_path(str(BACKEND / "wb_upgrade.py"))
         with patch.object(sys, "executable", "pythonw.exe"):
             self.assertEqual(upgrade["_creation_flags"](), subprocess.CREATE_NO_WINDOW)
         with patch.object(sys, "executable", "python.exe"):

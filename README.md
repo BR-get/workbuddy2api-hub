@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > **官方群聊**：[https://t.me/wb2apihub](https://t.me/wb2apihub)
 >
-> **凭证安全**：本项目是本地部署网关，运行时需要在本地读取用户自行导入的账号凭证，才能调用官方接口；凭证保存在用户自己的 `accounts/` 目录。项目不会把凭证上传到本项目的第三方服务器，也没有隐藏的凭证收集或上传逻辑。请立即关闭公网暴露，联系官方吊销全部 OAuth / 设备授权，确认旧 token 返回 `401` 后再重新授权。
+> **凭证安全**：本项目是本地部署网关，运行时需要在本地读取用户自行导入的账号凭证，才能调用官方接口；凭证保存在本地账号目录（源码新装为 `data/accounts/`，常规发行包为 `accounts/`）。项目不会把凭证上传到本项目的第三方服务器，也没有隐藏的凭证收集或上传逻辑。请立即关闭公网暴露，联系官方吊销全部 OAuth / 设备授权，确认旧 token 返回 `401` 后再重新授权。
 
 > [!WARNING]
 > **WorkBuddy 上游正在收紧对非官方客户端的识别与拦截。**
@@ -22,7 +22,7 @@
 This project is for protocol research and personal use only. Prefer the official client, do not use your primary account, and do not resell or share access.
 
 <p align="center">
-  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.7.0-2496ED?style=flat-square" alt="Version 2.7.0"></a>
+  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.7.1-2496ED?style=flat-square" alt="Version 2.7.1"></a>
   <img src="https://img.shields.io/badge/Python-3.9+-blue.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/API-OpenAI_Compatible-412991?style=flat-square" alt="OpenAI API">
   <img src="https://img.shields.io/badge/Dual_Realm-Intl_&_CN-0DBD8B?style=flat-square" alt="Dual Realm">
@@ -30,7 +30,7 @@ This project is for protocol research and personal use only. Prefer the official
   <img src="https://img.shields.io/badge/Maintenance-Resumed-0DBD8B?style=flat-square" alt="Maintenance resumed">
 </p>
 
-> **v2.7.0 正式版**引入 Go 网关与 Python 管理面板。从 v2.6.1 升级可继续使用 Python，登录后再决定是否转换账本。升级前请停服备份，阅读[升级、回滚与已知限制](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.0/docs/hybrid/Upgrade-2.7.0.md)。上方徽章标示稳定版。
+> **v2.7.1 正式版**新增 [Windows x64 整理版](https://github.com/niyouqianma/workbuddy2api-hub/releases/download/v2.7.1/WorkBuddy2API-windows-x64-v2.7.1.zip)，解压后双击 `WorkBuddy2API.exe`。从 v2.6.1 升级可继续使用 Python，登录后再决定是否转换账本。升级前请停服备份，阅读[升级、回滚与已知限制](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/docs/hybrid/Upgrade-2.7.0.md)。上方徽章标示稳定版。
 
 ## 核心特性
 
@@ -67,7 +67,7 @@ This project is for protocol research and personal use only. Prefer the official
 
 ### 1. 本机运行
 
-**RC1 如何选择内核**。Windows 完整包的 `start-wb-proxy.bat`（含局域网和可见窗口版）、`start-go-panel.bat` 与 Docker 默认入口均通过 `wb_upgrade.py` 启动。留空 `WB_GATEWAY_ENGINE` 时，按以下情况选择。
+**统一启动器如何选择内核**。Windows 完整包的 `start-wb-proxy.bat`（含局域网和可见窗口版）、`start-go-panel.bat` 与 Docker 默认入口均通过 `wb_upgrade.py` 启动。留空 `WB_GATEWAY_ENGINE` 时，按以下情况选择。
 
 | 启动场景 | 实际行为 |
 |---|---|
@@ -86,7 +86,7 @@ This project is for protocol research and personal use only. Prefer the official
 
 ### 2. Docker 部署
 
-**升级至 v2.7.0** 时，请在原 Compose 项目中保留卷、端口和密钥，使用镜像默认入口。确认镜像可拉取后，按下方 Compose 示例部署。稳定版用户可使用一键脚本或将示例中的标签改为 `:latest`。
+**升级至 v2.7.1** 时，请在原 Compose 项目中保留卷、端口和密钥，使用镜像默认入口。确认镜像可拉取后，按下方 Compose 示例部署。稳定版用户可使用一键脚本或将示例中的标签改为 `:latest`。
 
 **方式一：稳定版一键脚本**
 
@@ -105,7 +105,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/niyouqianma/wo
 ```yaml
 services:
   wb-proxy:
-    image: ghcr.io/niyouqianma/workbuddy2api-hub:v2.7.0
+    image: ghcr.io/niyouqianma/workbuddy2api-hub:v2.7.1
     container_name: wb-proxy
     restart: unless-stopped
     ports:
@@ -123,21 +123,28 @@ services:
 Docker 镜像在构建阶段已经编译好当前架构的 Go/uTLS 桥，容器内不需要 Go。
 Docker 默认入口通过 `--lan` 监听容器内所有接口。仅本机使用时，可将端口映射改为 `"127.0.0.1:8788:8788"`。
 
-### 3. 直接运行源码（跳过升级向导）
+### 3. 从源码启动（跳过升级向导）
 
-`python3 -m wb_proxy`、`python3 wb_proxy.py` 和 macOS / Linux 的 `start-wb-proxy.sh` 走原有入口。该入口依次读取 `--gateway-engine`、`WB_GATEWAY_ENGINE`、`settings.json` 中的 `gateway_engine`，均未指定时使用 Python。需要 RC1 迁移向导时，请使用上方统一启动器。
+在仓库根目录使用 Python 3.9 或更高版本执行以下命令。
 
-同一份代码、同一个账号池，`python3 wb_proxy.py` 与 `python3 -m wb_proxy` 的常驻内存差 **47-54 MB**
-（Windows 11 / aarch64、Python 3.12-3.14 四套环境实测一致，见 #702）。成因仍在排查，
-但只要换成 `-m` 就能拿到这段收益——512 MB 的设备上约 10%。
-
-```bash
-cd /path/to/workbuddy2api-hub        # 必须先进入 wb_proxy.py 所在目录
-python3 -m wb_proxy --port 8788
+```sh
+python -X utf8 backend/wb_proxy.py --port 8788
 ```
 
-`-m` 把**当前目录**放进 `sys.path`，而脚本方式放的是脚本所在目录，所以务必先 `cd`。
-仓库内的资源路径都基于 `__file__` 解析，不受影响。
+此入口依次读取 `--gateway-engine`、`WB_GATEWAY_ENGINE` 和 `settings.json` 中的 `gateway_engine`，均未指定时使用 Python。需要迁移向导时请使用统一启动器。
+
+- **源码目录**。启动脚本保留在根目录。Python 模块位于 `backend/`，其中包括 `backend/wb_webgateway/`。看板入口为 `frontend/dashboard.html`，静态资源位于 `frontend/web/`，Go 网关模块位于 `gateway/`。
+- **数据目录**。源码新装默认使用 `data/accounts/` 和 `data/usage/`。已有的根目录 `accounts/` 和 `usage/` 会自动识别，可继续原地使用，无需搬迁。如果根目录和 `data/` 都存在实际数据，启动器会停止。请先分别备份，核对后只保留一套活动数据。
+- **发行与部署**。常规发行包、Docker 镜像和 OpenWrt 包内部沿用扁平布局，原有挂载保持不变。Windows 整理版请参阅[迁移指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/release/windows_clean.md)。
+
+源码用户如需运行 Go 网关，先在仓库根目录构建，再用根目录启动脚本运行。Windows PowerShell 示例：
+
+```powershell
+go -C gateway build -buildvcs=false -o ../bin/wb-gateway.exe ./cmd/wb-gateway
+.\start-go-panel.bat
+```
+
+Linux 和 macOS 可执行 `go -C gateway build -buildvcs=false -o ../bin/wb-gateway ./cmd/wb-gateway`，然后运行 `python3 -X utf8 backend/wb_upgrade.py` 进入升级向导。原有 `./start-wb-proxy.sh` 继续按配置直接启动。二进制文件保存在仓库根目录的 `bin/` 下。
 
 ### 4. Python 出站 TLS 桥（默认 `auto`）
 
@@ -273,7 +280,7 @@ RC1 统一启动器用 `WB_GATEWAY_ENGINE` 选择内核。显式设置会跳过�
 | `API_KEY` | 自动生成 | 初始 API Key（看板配置多 Key 后优先由看板管理） |
 | `WB_DEPLOY_MODE` | `lan` | 供 `quick-deploy.sh` 选择部署方式，可选 `lan`、`local`、`public` |
 | `WB_MAX_PAYLOAD_BYTES` | `16777216` | 单请求体上限（字节，默认 16MB，支持 1–256 MB） |
-| `WB_USAGE_ROTATE_BYTES` | `8388608` | 用量日志的轮转阈值（字节，默认 8 MiB）。`0` 停止新轮转。备份和降级见 [用量目录说明](usage/README.txt) |
+| `WB_USAGE_ROTATE_BYTES` | `8388608` | 用量日志的轮转阈值（字节，默认 8 MiB）。`0` 停止新轮转。备份和降级见 [用量目录说明](data/usage/README.txt) |
 | `WB_CHAT_SLOT_WAIT` | `30` | 并发槽位的等待秒数：全局对话槽位与 Key 级 `concurrency_limit` 共用这个预算，等到才有名额，超时仍按 429 拒绝 |
 | `WB_ENABLE_ANTHROPIC_MESSAGES` | `0` | 是否开启实验性 Anthropic Messages 协议转换 |
 | `WB_CLAUDE_ALIASES_ENABLED` / `WB_EFFORT_ALIASES_ENABLED` | `0` | 按需设为 `1` 开启 Claude 前缀映射 / 推理档位归一化 |
@@ -323,9 +330,12 @@ RC1 统一启动器用 `WB_GATEWAY_ENGINE` 选择内核。显式设置会跳过�
 
 ## 六、测试验证
 
+在仓库根目录运行测试和项目工具。先设置 `PYTHONPATH=backend`，让 `import wb_settings` 等顶层导入生效。PowerShell 可在当前会话执行 `$env:PYTHONPATH = "backend"`。
+
 ```bash
-python tests/run_all.py            # 全部套件
-python tests/run_all.py realm      # 只跑名字里含 realm 的
+export PYTHONPATH=backend
+python -X utf8 tests/run_all.py            # 全部套件
+python -X utf8 tests/run_all.py realm      # 只跑名字里含 realm 的
 ```
 
 - 383 个套件：289 个 Python + 94 个 JS；JS 需要 PATH 上有 `node`，缺失时会跳过并提示。
@@ -338,6 +348,12 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 ## 七、版本更新记录 (Changelog)
 
 ### Unreleased
+
+#### v2.7.1
+
+- 新增 Windows x64 整理版。解压后双击 `WorkBuddy2API.exe`，数据在 `data/`，运行组件在 `internal/`。从旧版迁移前请停服备份，按[迁移指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/release/windows_clean.md)将数据复制到新目录。
+- 原有标准包继续支持覆盖升级和面板在线更新。Docker 和 OpenWrt 保留原挂载与目录布局。
+- 源码按 `backend/`、`frontend/`、`gateway/` 分开，启动脚本留在根目录。新安装默认使用 `data/`，已有根目录数据仍可原地使用。如两处同时存在数据，请备份后仅保留一套。
 
 #### v2.7.0
 

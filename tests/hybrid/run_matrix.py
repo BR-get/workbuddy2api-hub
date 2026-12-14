@@ -24,10 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
 
-from _harness import GatewayProcess, build_synthetic_env, gateway_binary_path  # noqa: E402
+from _harness import BACKEND, app_dir, GatewayProcess, build_synthetic_env, gateway_binary_path  # noqa: E402
 from mock_upstream import MockUpstreamServer  # noqa: E402
 from reconcile import inspect_and_reconcile_ledger  # noqa: E402
 
@@ -236,7 +234,7 @@ def run_engine_matrix(
     # Only usage is expanded from the mock so alternate seeds remain testable.
     with open(os.path.join(HERE, "fixtures", "golden_bodies.json"), encoding="utf-8") as fh:
         golden = json.load(fh)
-    if engine == "baseline" and (not baseline_dir or os.path.samefile(baseline_dir, ROOT)):
+    if engine == "baseline" and (not baseline_dir or os.path.samefile(app_dir(baseline_dir), BACKEND)):
         raise ValueError("--baseline-dir is required when running engine 'baseline'")
     if engine == "go" and not os.path.isfile(gateway_binary_path()):
         return {

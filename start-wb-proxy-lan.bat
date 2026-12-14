@@ -27,9 +27,11 @@ if "%PORT%"=="" set "PORT=8788"
 if not "%~2"=="" set "API_KEY=%~2"
 set "HERE=%~dp0"
 rem Keep --probe-only on wb_proxy.py. Only the service goes through the upgrade gate.
-set "SCRIPT=%HERE%wb_proxy.py"
+set "CODE=%HERE%"
+if exist "%HERE%backend\wb_proxy.py" set "CODE=%HERE%backend\"
+set "SCRIPT=%CODE%wb_proxy.py"
 set "ENTRY=%SCRIPT%"
-if exist "%HERE%wb_upgrade.py" set "ENTRY=%HERE%wb_upgrade.py"
+if exist "%CODE%wb_upgrade.py" set "ENTRY=%CODE%wb_upgrade.py"
 set "PYARGS=--port %PORT% --lan"
 
 if not exist "%SCRIPT%" goto no_script
@@ -71,7 +73,7 @@ rem window vanishing with no explanation - it reads exactly like a crash.
 rem Ask first, in THIS window, reusing the same check the service runs.
 call :find_console_python
 if not defined VIEWERPY goto start_headless
-"%VIEWERPY%" "%SCRIPT%" %PYARGS% --probe-only
+"%VIEWERPY%" -X utf8 "%SCRIPT%" %PYARGS% --probe-only
 if not errorlevel 3 goto refused_start
 
 :start_headless
@@ -84,8 +86,8 @@ rem waits quietly while the service starts and closes itself when
 rem the service is shut down. pythonw has no window, so a console
 rem python is needed for the viewer.
 if not defined VIEWERPY exit /b 0
-if not exist "%HERE%console_tail.py" exit /b 0
-start "" "%VIEWERPY%" "%HERE%console_tail.py" --port %PORT%
+if not exist "%CODE%console_tail.py" exit /b 0
+start "" "%VIEWERPY%" -X utf8 "%CODE%console_tail.py" --port %PORT%
 exit /b 0
 
 :refused_start
@@ -111,6 +113,8 @@ set "PYEXE=%HERE%python\python.exe"
 goto run
 
 :try_path
+if exist "%HERE%.venv\Scripts\python.exe" set "PYEXE=%HERE%.venv\Scripts\python.exe"
+if defined PYEXE goto run
 rem ---- 2) python on PATH ----
 python --version >nul 2>nul
 if errorlevel 1 goto try_py
@@ -140,7 +144,7 @@ pause
 exit /b 1
 
 :no_script
-echo [ERROR] wb_proxy.py not found next to this script.
+echo [ERROR] wb_proxy.py not found in backend or the launcher directory.
 echo         expected: %SCRIPT%
 echo.
 pause

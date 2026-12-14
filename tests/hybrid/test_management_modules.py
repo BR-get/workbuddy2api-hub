@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "backend"))
 
 import wb_management_settings as settings
 import wb_management_tasks as tasks
@@ -19,7 +19,7 @@ import wb_settings
 class ManagementModules(unittest.TestCase):
     def test_modules_packaged_without_launcher_imports(self):
         manifest = (ROOT / "release/portable.txt").read_text(encoding="utf8").splitlines()
-        modules = list(ROOT.glob("wb_management*.py"))
+        modules = list((ROOT / "backend").glob("wb_management*.py"))
         self.assertTrue(modules)
         for path in modules:
             with self.subTest(module=path.name):

@@ -1,10 +1,12 @@
 """Offline recovery and atomic publication, no live gateway required."""
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_ledger
 import wb_wizard as wizard
 

@@ -27,9 +27,11 @@ set "PORT=%~1"
 if "%PORT%"=="" set "PORT=8788"
 set "HERE=%~dp0"
 rem Keep --probe-only on wb_proxy.py. Only the service goes through the upgrade gate.
-set "SCRIPT=%HERE%wb_proxy.py"
+set "CODE=%HERE%"
+if exist "%HERE%backend\wb_proxy.py" set "CODE=%HERE%backend\"
+set "SCRIPT=%CODE%wb_proxy.py"
 set "ENTRY=%SCRIPT%"
-if exist "%HERE%wb_upgrade.py" set "ENTRY=%HERE%wb_upgrade.py"
+if exist "%CODE%wb_upgrade.py" set "ENTRY=%CODE%wb_upgrade.py"
 
 if not exist "%SCRIPT%" goto no_script
 
@@ -39,7 +41,7 @@ call :find_probe_python
 if not defined PROBEPY goto no_probe_python
 
 echo [launcher] checking port %PORT% ...
-"%PROBEPY%" "%SCRIPT%" --port %PORT% --probe-only
+"%PROBEPY%" -X utf8 "%SCRIPT%" --port %PORT% --probe-only
 if errorlevel 3 goto port_free
 if errorlevel 2 goto probe_failed
 if errorlevel 1 goto probe_failed
@@ -53,7 +55,7 @@ start "" /D "%HERE%" "%PYW%" -X utf8 -u "%ENTRY%" --port %PORT%
 set /a TRIES=0
 :wait_proxy
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 800"
-"%PROBEPY%" "%SCRIPT%" --port %PORT% --probe-only
+"%PROBEPY%" -X utf8 "%SCRIPT%" --port %PORT% --probe-only
 if not errorlevel 3 goto probe_ready_or_failed
 set /a TRIES+=1
 if %TRIES% lss 15 goto wait_proxy
@@ -210,7 +212,7 @@ rem ===========================================================
 rem  Error paths
 rem ===========================================================
 :no_script
-echo [ERROR] wb_proxy.py not found next to this script.
+echo [ERROR] wb_proxy.py not found in backend or the launcher directory.
 echo         expected: %SCRIPT%
 pause
 exit /b 1

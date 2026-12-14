@@ -21,6 +21,12 @@ else:
     import test_wizard_flow as flow
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "release"))
+try:
+    from release_tools import source_path
+finally:
+    sys.path.pop(0)
+
 BAT = "start-wb-proxy-visible.bat"
 
 
@@ -82,7 +88,7 @@ class Overlay(flow.WizardFlow):
         for name in entries:
             target = self.install / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, target)
+            shutil.copyfile(source_path(ROOT, name), target)
         binary = self.install / "bin" / "wb-gateway.exe"
         binary.parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "bin" / binary.name, binary)

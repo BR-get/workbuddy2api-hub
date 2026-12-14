@@ -10,9 +10,9 @@ FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS gateway
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
-COPY tools/wb-gateway/go.mod tools/wb-gateway/go.sum ./
-COPY tools/wb-gateway/internal/ ./internal/
-COPY tools/wb-gateway/cmd/wb-gateway/*.go ./cmd/wb-gateway/
+COPY gateway/go.mod gateway/go.sum ./
+COPY gateway/internal/ ./internal/
+COPY gateway/cmd/wb-gateway/*.go ./cmd/wb-gateway/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -trimpath -ldflags="-s -w" -o /wb-gateway ./cmd/wb-gateway
 
@@ -29,9 +29,9 @@ RUN apk add --no-cache tzdata ca-certificates &&     cp /usr/share/zoneinfo/${TZ
 
 # Copy application files. The gateway itself uses only the standard library;
 # PyYAML is installed below solely for the optional subscription bridge.
-COPY wb_*.py dashboard.html ./
-COPY web/ ./web/
-COPY wb_webgateway/ ./wb_webgateway/
+COPY backend/wb_*.py frontend/dashboard.html ./
+COPY frontend/web/ ./web/
+COPY backend/wb_webgateway/ ./wb_webgateway/
 COPY docker-entrypoint.sh /app/
 COPY --from=gateway /wb-gateway /app/bin/wb-gateway
 COPY --from=tls-bridge /wb-tls-bridge /app/bin/wb-tls-bridge

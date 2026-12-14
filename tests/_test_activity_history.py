@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 from _isolated_dirs import isolated_data_dirs  # noqa: E402  (its own data root)
 _TMP = isolated_data_dirs("wb-activity-")
 
@@ -417,7 +417,7 @@ class CallSiteAuditTests(unittest.TestCase):
         offenders = []
         for name in ("wb_proxy.py", "wb_management_accounts.py",
                      "wb_accounts.py", "wb_scheduler.py", "wb_tasks.py"):
-            with open(os.path.join(self.ROOT, name), encoding="utf-8") as fh:
+            with open(os.path.join(self.ROOT, "backend", name), encoding="utf-8") as fh:
                 for number, line in enumerate(fh, 1):
                     if bare.search(line):
                         offenders.append("%s:%d" % (name, number))

@@ -18,7 +18,7 @@ import re
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 
 import wb_proxy
 
@@ -110,7 +110,7 @@ class MediaDispatchPassesTheModelTests(unittest.TestCase):
     def test_every_dispatch_call_passes_the_model(self):
         for module in ("wb_classic_media.py", "wb_classic_media_http.py"):
             with self.subTest(module=module):
-                with open(os.path.join(ROOT, module), encoding="utf-8") as handle:
+                with open(os.path.join(ROOT, "backend", module), encoding="utf-8") as handle:
                     text = handle.read()
                 calls = re.findall(r"media_budget_ok\(\s*[a-z_]+\s*,\s*cost_hint[^)]*\)", text)
                 self.assertGreaterEqual(len(calls), 2)

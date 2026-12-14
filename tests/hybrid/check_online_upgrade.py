@@ -97,7 +97,7 @@ def prepare(base, package):
     (base / MANIFEST).write_text(json.dumps(dict(root=app.name, version="2.6.1", files=names)))
     with zipfile.ZipFile(package) as src, zipfile.ZipFile(base / ASSET, "x") as out:
         manifest = json.loads(src.read(MANIFEST))
-        source = (ROOT / "wb_proxy.py").read_bytes()
+        source = (ROOT / "backend" / "wb_proxy.py").read_bytes()
         server = re.search(rb'server_version = "wb-proxy/([^"]+)"', source)
         if not server or manifest["root"] != app.name or manifest["version"] != server[1].decode():
             raise ValueError("expected portable package matching this checkout")
@@ -110,7 +110,8 @@ def prepare(base, package):
             path = "wb-proxy/" + name
             data = src.read(path)
             if "/" not in name and name.endswith((".py", ".bat")):
-                data = (ROOT / name).read_bytes()
+                source_dir = ROOT / "backend" if name.endswith(".py") else ROOT
+                data = (source_dir / name).read_bytes()
             if name == "wb_proxy.py":
                 data, count = re.subn(re.escape(server[0]),
                                       b'server_version = "wb-proxy/2.6.2"', data)

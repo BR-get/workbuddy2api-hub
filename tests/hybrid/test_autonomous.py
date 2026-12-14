@@ -73,7 +73,7 @@ class Autonomous(unittest.TestCase):
         if panel:
             import sys
             args.extend(["--panel", "--python", sys.executable,
-                         "--app-dir", str(Path(__file__).resolve().parents[2])])
+                         "--app-dir", str(Path(__file__).resolve().parents[2] / "backend")])
             env.update(WB_PROXY_CATALOG_REMOTE="off", WB_CREDITS_WARM_START="0",
                        WB_USAGE_WARMUP="0", WB_SUBBRIDGE_DATA_DIR=str(self.root / "bridge"),
                        WB_MEDIA_DIR=str(self.root / "media"), WB_PROXY_CATALOG_DIR=str(self.root / "catalog"))

@@ -91,10 +91,19 @@ def read_manifest(path=MANIFEST):
     return out
 
 
+def source_path(source, name):
+    """Resolve a flat portable entry without importing the application."""
+    if name.startswith("wb_webgateway/") or ("/" not in name and name.endswith(".py")):
+        return os.path.join(source, "backend", name)
+    if name == "dashboard.html" or name.startswith("web/"):
+        return os.path.join(source, "frontend", name)
+    return os.path.join(source, name)
+
+
 def source_version(source=ROOT):
     """The version the code itself claims, from wb_proxy.py's two strings."""
     import re
-    with open(os.path.join(source, "wb_proxy.py"), encoding="utf-8") as fh:
+    with open(source_path(source, "wb_proxy.py"), encoding="utf-8") as fh:
         text = fh.read()
     server = re.search(r'server_version\s*=\s*"wb-proxy/([^"]+)"', text)
     if not server:
@@ -154,7 +163,7 @@ def build_portable(version, tag, out_path, source=ROOT, runtime_dir=None,
     portable_runtime.verify(runtime_dir)
 
     files = read_manifest()
-    missing = [p for p in files if not os.path.isfile(os.path.join(source, p))]
+    missing = [p for p in files if not os.path.isfile(source_path(source, p))]
     if missing:
         raise SystemExit("清单里的文件不存在：%s" % ", ".join(missing))
     bridge_assets = bridge_files(bridge_dir)
@@ -174,7 +183,7 @@ def build_portable(version, tag, out_path, source=ROOT, runtime_dir=None,
     for name in files:
         is_bridge = name in bridge_assets
         path = (os.path.join(bridge_dir, os.path.basename(name))
-                if is_bridge else os.path.join(source, name))
+                if is_bridge else source_path(source, name))
         if name in gateways:
             path = os.path.join(gateway_dir, os.path.basename(name))
         with open(path, "rb") as fh:
@@ -285,10 +294,13 @@ def download_block(version, zip_name, ipk_name, apk_name):
     return "\n".join([
         "## 下载说明",
         "",
+        "- `WorkBuddy2API-windows-x64-v%s.zip`" % version,
+        "  - Windows x64 整理版，解压后运行 WorkBuddy2API.exe，自带 Python 运行时。",
+        "",
         "- `%s`" % zip_name,
         "  - 通用便携版（Python 源码 + 看板 + 启动脚本）",
         "  - Windows / macOS / Linux",
-        "  - 需要 Python 3.9+",
+        "  - Windows x64 自带运行时，macOS / Linux 需要 Python 3.9+",
         "  - 内置 Windows amd64、macOS 与 Linux amd64 / arm64 的 Go/uTLS bridge",
         "  - 未设置 TLS 模式时默认 auto；桥不可用时自动回退 Python，无需安装 Go",
         "  - 解压后使用对应平台的启动脚本",

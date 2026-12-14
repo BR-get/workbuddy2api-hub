@@ -21,9 +21,9 @@ import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+BACKEND = os.path.join(os.path.dirname(os.path.dirname(HERE)), "backend")
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
 
 import wb_ledger  # noqa: E402
 

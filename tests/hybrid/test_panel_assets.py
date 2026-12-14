@@ -1,15 +1,17 @@
 """Local dashboard assembly without starting a gateway."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_panel_assets as assets
 
 
 class PanelAssets(unittest.TestCase):
     def test_page(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[2] / "frontend"
         raw = (root / "dashboard.html").read_bytes()
         page = assets.render(raw)
         self.assertIsInstance(page, bytes)

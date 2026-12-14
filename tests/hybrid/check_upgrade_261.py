@@ -105,7 +105,7 @@ class Upgrade261(unittest.TestCase):
             src.extractall(cls.source)
         if not Path(auto.gateway_binary_path()).is_file():
             raise FileNotFoundError(auto.gateway_binary_path())
-        if Path(backup.__file__).resolve() != ROOT / "wb_data_backup.py":
+        if Path(backup.__file__).resolve() != ROOT / "backend" / "wb_data_backup.py":
             raise RuntimeError("restore must use the current worktree")
 
     def old(self, action, storage, roots, history, archive):

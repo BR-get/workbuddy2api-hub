@@ -1,3 +1,9 @@
+## v2.7.1
+
+- 新增 Windows x64 整理版。解压后双击 `WorkBuddy2API.exe`，数据在 `data/`，运行组件在 `internal/`。从旧版迁移前请停服备份，按[迁移指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/release/windows_clean.md)将数据复制到新目录。
+- 原有标准包继续支持覆盖升级和面板在线更新。Docker 和 OpenWrt 保留原挂载与目录布局。
+- 源码按 `backend/`、`frontend/`、`gateway/` 分开，启动脚本留在根目录。新安装默认使用 `data/`，已有根目录数据仍可原地使用。如两处同时存在数据，请备份后仅保留一套。
+
 ## v2.7.0
 
 - Go 原生网关负责对话、流式响应、账号调度与 SQLite 用量结算，Python 提供管理面板和回退入口。

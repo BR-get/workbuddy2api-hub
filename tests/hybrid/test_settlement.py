@@ -13,8 +13,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+BACKEND = Path(__file__).resolve().parents[2] / "backend"
+sys.path.insert(0, str(BACKEND))
 import wb_data_backup as backup
 import wb_ledger
 from wb_gateway_control import GatewayControl
@@ -411,7 +411,7 @@ wb_ledger._save = crash
 db.hybrid_commit('lost', 'old', 'd', json.loads(sys.argv[2]))
 """
         result = subprocess.run([sys.executable, "-B", "-c", program, self.db.directory, json.dumps(ROW)],
-                                cwd=ROOT, timeout=20)
+                                cwd=BACKEND, timeout=20)
         self.assertEqual(result.returncode, 42)
         db = wb_ledger.Ledger(self.db.directory, None)
         self.addCleanup(db.close)

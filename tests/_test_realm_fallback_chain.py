@@ -14,7 +14,7 @@ import threading
 import types
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 
 _TMP = tempfile.mkdtemp(prefix="wb-realm-fb-")
 os.environ["ACCOUNTS_DIR"] = os.path.join(_TMP, "accounts")
@@ -326,12 +326,12 @@ class RealmFallbackTests(unittest.TestCase):
                 os.environ["ACCOUNTS_DIR"] = old_env
             rf.reset_cache()
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, "wb_proxy.py"), encoding="utf-8") as fh:
+        with open(os.path.join(root, "backend", "wb_proxy.py"), encoding="utf-8") as fh:
             self.assertNotIn("allow_fallback(not ", fh.read())
         for module in ("wb_classic_chat.py", "wb_classic_messages_http.py",
                        "wb_classic_responses_http.py", "wb_classic_web.py"):
             with self.subTest(module=module):
-                with open(os.path.join(root, module), encoding="utf-8") as fh:
+                with open(os.path.join(root, "backend", module), encoding="utf-8") as fh:
                     src = fh.read()
                 self.assertNotIn("allow_fallback(not ", src)
                 self.assertIn("allow_fallback(explicit_realm)", src)

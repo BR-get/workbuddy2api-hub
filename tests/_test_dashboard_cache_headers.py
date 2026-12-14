@@ -66,8 +66,9 @@ work = tempfile.mkdtemp(prefix="dashcache_")
 tree = os.path.join(work, "gateway")
 # 整棵源码树复制到临时目录（跳过测试和缓存）：网关从 __file__ 旁边读
 # dashboard.html，只有副本才能随便改写、甚至删掉，去验 500 分支。
-shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(
+shutil.copytree(os.path.join(ROOT, "backend"), tree, ignore=shutil.ignore_patterns(
     "__pycache__", ".git", ".github", "tests"))
+shutil.copytree(os.path.join(ROOT, "frontend"), tree, dirs_exist_ok=True)
 # Render expectations from the same isolated files served by the child.
 sys.path.insert(0, tree)
 import wb_panel_assets  # noqa: E402

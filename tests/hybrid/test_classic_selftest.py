@@ -2,6 +2,7 @@
 import json
 import os
 import socket
+import sys
 import threading
 import unittest
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_gateway_selftest as probe
 
 if __package__:

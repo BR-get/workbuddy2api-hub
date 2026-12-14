@@ -23,11 +23,11 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 
 def source(module):
-    with open(os.path.join(ROOT, module), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "backend", module), encoding="utf-8") as fh:
         return fh.read()
 
 

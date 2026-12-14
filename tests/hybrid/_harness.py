@@ -17,8 +17,15 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+BACKEND = os.path.join(ROOT, "backend")
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
+
+def app_dir(checkout: str) -> str:
+    """Accept both current source trees and flat historical baselines."""
+    backend = os.path.join(checkout, "backend")
+    return backend if os.path.isfile(os.path.join(backend, "wb_proxy.py")) else checkout
 
 
 def free_port() -> int:
@@ -166,9 +173,10 @@ class GatewayProcess:
         self.api_key = api_key
         self.extra_args = list(extra_args or [])
         self.log_path = log_path
-        if not repo_dir or not os.path.isfile(os.path.join(repo_dir, "wb_proxy.py")):
+        directory = app_dir(repo_dir) if repo_dir else None
+        if not directory or not os.path.isfile(os.path.join(directory, "wb_proxy.py")):
             raise ValueError("a valid gateway checkout is required (use --baseline-dir for baseline)")
-        self.repo_dir = os.path.abspath(repo_dir)
+        self.repo_dir = os.path.abspath(directory)
         self.status_path = os.path.join(usage_dir, "hybrid-test-status.json")
         if env.get("WB_GATEWAY_ENGINE") == "go":
             self.env["WB_GATEWAY_TEST_STATUS_FILE"] = self.status_path
@@ -200,7 +208,7 @@ class GatewayProcess:
 
     def start(self, timeout: float = 20.0):
         cmd = [
-            sys.executable,
+            sys.executable, "-X", "utf8",
             os.path.join(self.repo_dir, "wb_proxy.py"),
             "--host", self.host,
             "--port", str(self.port),

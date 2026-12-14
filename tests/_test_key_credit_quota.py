@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 
 import wb_keyquota
 import wb_proxy
@@ -204,7 +204,7 @@ class Wiring(unittest.TestCase):
     """接线检查：少接一处，这个 Key 的额度就会形同虚设。"""
 
     def _read(self, name):
-        with io.open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+        with io.open(os.path.join(ROOT, "frontend" if name.endswith(".html") else "backend", name), encoding="utf-8") as fh:
             return fh.read()
 
     def test_gate_called_on_every_dispatch_path(self):

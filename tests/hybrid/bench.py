@@ -28,10 +28,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
 
 from _harness import (  # noqa: E402
+    BACKEND,
+    app_dir,
     GatewayProcess,
     build_synthetic_env,
     gateway_binary_path,
@@ -463,9 +463,10 @@ def _run_one_cell(engine, concurrency, warmup_s, measure_s, profile, seed,
     row = dict(engine=engine, concurrency=concurrency, profile=profile, preset=preset, seed=seed)
     if engine == "go" and not os.path.isfile(gateway_binary_path()):
         return dict(row, status="blocked", error="missing wb-gateway binary")
-    if engine == "baseline" and not (baseline_dir and os.path.isfile(os.path.join(baseline_dir, "wb_proxy.py"))
-                                      and not os.path.samefile(baseline_dir, ROOT)):
-        return dict(row, status="blocked", error="independent --baseline-dir required")
+    if engine == "baseline":
+        source = app_dir(baseline_dir) if baseline_dir else None
+        if not source or not os.path.isfile(os.path.join(source, "wb_proxy.py")) or os.path.samefile(source, BACKEND):
+            return dict(row, status="blocked", error="independent --baseline-dir required")
     repo_dir = baseline_dir if engine == "baseline" else ROOT
     gw_engine = "python" if engine in ("baseline", "python") else "go"
     routes = ["chat"] if engine == "go" else []

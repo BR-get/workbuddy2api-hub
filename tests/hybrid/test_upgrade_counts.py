@@ -4,10 +4,12 @@ import gzip
 import json
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import wb_ledger as ledger
 import wb_usage_io as journal
 
