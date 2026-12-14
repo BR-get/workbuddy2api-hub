@@ -327,7 +327,11 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		reject(415, "unsupported encoding")
 		return
 	}
-	limit := int64(maxFrame)
+	// PATCHED-BY-OPS (2026-12-15): chat used to share maxFrame (2 MiB), which
+	// rejected every long CodeArts conversation before the provider saw it.
+	// Chat now gets its own larger cap; the payload is still shrunk to the
+	// provider's real tolerance by trimProviderPayload before it is sent.
+	limit := int64(maxChatBody)
 	if !chat {
 		limit = 32 << 20
 	}
@@ -349,6 +353,17 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		if err != nil {
 			reject(400, "invalid or expired previous_response_id")
 			return
+		}
+	}
+	// PATCHED-BY-OPS (2026-12-15): trim the conversation at the ingress,
+	// before the account is selected, so the rule covers every exit
+	// (cn/intl via deepProtocol AND codearts/raccoon via deepProvider) instead
+	// of only the provider branch. The provider-level call inside deepProvider
+	// stays as a second line of defence: providerMessages re-shapes the body
+	// and can grow it again.
+	if chat {
+		if trimmed, dropped := trimChatBody(body); trimmed {
+			logTrim(routeName, chatString(body["model"]), dropped)
 		}
 	}
 	requested := strings.TrimSpace(chatString(body["model"]))

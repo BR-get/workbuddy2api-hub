@@ -53,6 +53,15 @@ func (g *gateway) deepProvider(w http.ResponseWriter, r *http.Request, account d
 	if err != nil {
 		return nil, 400, err
 	}
+	// PATCHED-BY-OPS (2026-12-15): shrink the payload to the size CodeArts
+	// actually tolerates before it is serialized and signed. Must run here and
+	// not later: providerSign below signs `raw`, so the body has to be final
+	// before json.Marshal. Skipped for embeddings (small by nature).
+	if route != "embeddings" {
+		if trimmed, dropped := trimProviderPayload(payload); trimmed {
+			logTrim(route, model, dropped)
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 400, errProviderInput
