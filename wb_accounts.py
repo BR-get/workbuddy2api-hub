@@ -1662,6 +1662,22 @@ class Account(object):
                 "limit": data.get("limitNum"),
                 "cycle_end": data.get("cycleEndTime")}
 
+    def sync_managed_credential(self):
+        """Read a completed Go rotation before starting a background operation."""
+        if os.environ.get("WB_GO_PARENT") != "1" or self.is_api_key:
+            return True
+        if not self.path or os.path.islink(self.path):
+            return False
+        try:
+            # Go replaces the document atomically. Never hold the sidecar lock
+            # over a network call; save() locks and checks again before writing.
+            with self._save_lock:
+                self._sync_managed_credential(self.path)
+                return bool(self.access_token and
+                            (not self.expires_at or self.expires_at > time.time()))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+
     def _sync_managed_credential(self, path):
         # New imports have no previous file binding. For an existing binding,
         # keep Go's latest rotation when saving an unrelated panel preference.
@@ -4120,6 +4136,8 @@ class Account(object):
         then race to publish whichever answer came back second.
         """
         with self._credits_lock:
+            if os.environ.get("WB_GO_PARENT") == "1" and not self.sync_managed_credential():
+                return {"ok": False, "error": "waiting for Go credential refresh"}
             res = self._fetch_credits_raw()
             if isinstance(res, dict) and res.get("ok"):
                 self.revive_balance_cooldown()
@@ -4736,6 +4754,7 @@ class CreditsRefresher(threading.Thread):
         if warm_start is None:
             raw = os.environ.get("WB_CREDITS_WARM_START", "1").strip().lower()
             warm_start = raw not in ("0", "false", "no", "off")
+        self._managed = os.environ.get("WB_GO_PARENT") == "1"
         self.warm_start = bool(warm_start)
         self.warm_gap = max(0.0, float(warm_gap))
         self.last_run = None
@@ -4804,6 +4823,8 @@ class CreditsRefresher(threading.Thread):
     def _refresh_account(self, account, now=None):
         """Refresh one account and record the outcome; returns its uid or None."""
         try:
+            if self._managed and (self._stop_event.is_set() or self.ttl_seconds() <= 0):
+                return None
             result = account.fetch_credits()
         except Exception as exc:
             result = {"ok": False, "error": str(exc)}
@@ -4847,7 +4868,7 @@ class CreditsRefresher(threading.Thread):
         rest keep the on-disk snapshot until their turn comes - hours later on
         a larger pool - while the reserve guard reads those stale numbers.
         """
-        if not self.warm_start:
+        if not self.warm_start or (self._managed and self.ttl_seconds() <= 0):
             return 0
         with self.pool._lock:
             accounts = [a for a in self.pool.accounts
@@ -4862,6 +4883,8 @@ class CreditsRefresher(threading.Thread):
                 if self._stop_event.wait(timeout=self.warm_gap):
                     break
             if self._stop_event.is_set():
+                break
+            if self._managed and self.ttl_seconds() <= 0:
                 break
             if self._parked.get(account.uid, 0) > stamp:
                 continue

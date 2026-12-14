@@ -4,7 +4,7 @@ WORKDIR /src
 COPY tools/wb-tls-bridge/go.mod tools/wb-tls-bridge/go.sum* tools/wb-tls-bridge/main.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /wb-tls-bridge .
 
-# Optional Go ingress for Linux images (amd64 and arm64). Cross-compile
+# Go gateway and managed panel for Linux images (amd64 and arm64). Cross-compile
 # on the builder so the gateway build itself needs no target emulation.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS gateway
 ARG TARGETOS
@@ -46,7 +46,8 @@ RUN pip install --no-cache-dir PyYAML==6.0.3
 # Create data directories
 RUN mkdir -p /app/accounts /app/usage /app/subbridge-data
 
-# Volume persistence for credentials and usage logs
+# Keep the existing volume layout. Do not shadow a previous bridge volume
+# with an empty Compose bind mount during an image upgrade.
 VOLUME ["/app/accounts", "/app/usage", "/app/subbridge-data"]
 
 EXPOSE 8788
@@ -55,6 +56,6 @@ EXPOSE 8788
 # only exposes account identity to an authorised caller. The URL follows
 # PORT so a remapped container still reports healthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','8788'), timeout=3)" || exit 1
+  CMD ["python", "-c", "import http.client,os; c=http.client.HTTPConnection('127.0.0.1',int(os.getenv('PORT','8788')),timeout=3); c.request('GET','/health'); raise SystemExit(c.getresponse().status != 200)"]
 
 CMD ["sh", "/app/docker-entrypoint.sh"]

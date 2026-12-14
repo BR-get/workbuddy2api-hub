@@ -471,7 +471,8 @@ def apply_pending(data):
             for group, txn in transactions.items():
                 state["plan"][group] = {
                     "old": [p.name for p in data[group].iterdir()
-                            if p.name not in (CONTROL, "README.txt", "README.md", ".gitkeep")],
+                            if not (group == "usage" and p.name == ".wb-gateway.lock")
+                            and p.name not in (CONTROL, "README.txt", "README.md", ".gitkeep")],
                     "new": [p.name for p in (txn / "staged").iterdir()],
                 }
             state["phase"] = "applying"

@@ -11,7 +11,7 @@ because a process cannot replace and restart itself.
 import hashlib
 import json
 import os
-import posixpath
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -168,19 +168,66 @@ def download(url, dest, timeout=60):
     return dest
 
 
+def _safe_parts(name):
+    if not isinstance(name, str) or any(
+            part in ("", ".", "..") or part != part.strip() or part.endswith(".")
+            or any(ord(c) < 32 or c in '\\:<>|?*"' for c in part)
+            for part in name.split("/")):
+        raise UpdateError("更新包包含非法路径")
+    return name.split("/")
+
+
+def _managed(files, root=None):
+    protected = {"accounts", "usage", "subbridge-data", "updates", ".wb-data-backup",
+                 "python", "backup.json", MANIFEST_NAME}
+    seen = set()
+    for name in files:
+        parts = _safe_parts(name)
+        if parts[0].casefold() in protected or name.casefold() in seen:
+            raise UpdateError("更新包包含受保护或重复文件")
+        seen.add(name.casefold())
+        if root is not None:
+            current = Path(root)
+            for part in parts:
+                current /= part
+                try:
+                    info = current.lstat()
+                except FileNotFoundError:
+                    break
+                if current.is_symlink() or getattr(info, "st_file_attributes", 0) & 1024:
+                    raise UpdateError("更新路径包含链接")
+
+
+def backup_upgrade_data(root):
+    """Take the last offline snapshot before replacing any program file."""
+    import wb_upgrade_backup
+    base = Path(root)
+    def directory(key, name):
+        return Path(os.getenv(key) or base / name).absolute()
+    try:
+        return wb_upgrade_backup.ensure(
+            directory("ACCOUNTS_DIR", "accounts"), directory("WB_PROXY_USAGE_DIR", "usage"),
+            bridge=directory("WB_SUBBRIDGE_DATA_DIR", "subbridge-data"), fresh=True)
+    except Exception as exc:
+        raise UpdateError("账号和用量数据备份未通过校验，已取消安装") from exc
+
+
 def safe_extract(zip_path, dest, root_name):
     """Extract only the manifest and `<root_name>/...`; reject traversal."""
+    if len(_safe_parts(root_name)) != 1:
+        raise UpdateError("更新包根目录无效")
     os.makedirs(dest, exist_ok=True)
+    seen = set()
     with zipfile.ZipFile(zip_path) as zf:
         for info in zf.infolist():
             name = info.filename
             if name.endswith("/"):
                 continue
-            norm = posixpath.normpath(name)
-            if (name.startswith("/") or "\\" in name
-                    or norm == ".." or norm.startswith("../")
-                    or "/../" in norm):
-                raise UpdateError("更新包包含非法路径: %s" % name)
+            _safe_parts(name)
+            if name.casefold() in seen:
+                raise UpdateError("更新包含重复路径")
+            seen.add(name.casefold())
+            norm = name
             if norm != MANIFEST_NAME and not norm.startswith(root_name + "/"):
                 continue
             if (info.external_attr >> 16) & 0o170000 == 0o120000:
@@ -235,6 +282,7 @@ def validate_stage(stage, version, root_name):
         raise UpdateError("更新包版本不是 %s" % version)
     if manifest.get("root") != root_name:
         raise UpdateError("更新包 root 不匹配")
+    _managed(manifest["files"])
     for rel in manifest["files"]:
         if not os.path.isfile(os.path.join(stage, root_name, *rel.split("/"))):
             raise UpdateError("更新包缺少 %s" % rel)
@@ -277,6 +325,19 @@ def profile_files(manifest, profile=None):
 
 
 def backup_current(root, package, files, version):
+    _managed(files, root)
+    # A Python-only release cannot safely run with a stale Go executable.
+    if (Path(root, "wb_upgrade.py").is_file() and "wb_proxy.py" in files
+            and "wb_upgrade.py" not in files):
+        raise UpdateError("目标版本缺少统一启动器，已保留当前版本")
+    if "wb_upgrade.py" in files:
+        # Reject a partial gateway package before touching the running service.
+        required = {"wb_wizard.py", "wb_upgrade_progress.py", "wb_upgrade_backup.py"}
+        if not required.issubset(files):
+            raise UpdateError("目标版本升级组件不完整")
+        for binary in Path(root, "bin").glob("wb-gateway-*"):
+            if "bin/" + binary.name not in files:
+                raise UpdateError("更新包缺少当前平台的 Go 内核")
     backup = os.path.join(root, UPDATES_DIR, "backup-" + version)
     os.makedirs(backup, exist_ok=True)
     saved, absent = [], []
@@ -310,6 +371,7 @@ def backup_current(root, package, files, version):
 
 
 def apply_stage(stage, root, package, manifest, files=None):
+    _managed(manifest["files"] if files is None else files, root)
     source_root = os.path.join(stage, manifest["root"])
     for rel in (manifest["files"] if files is None else files):
         src = os.path.join(source_root, *rel.split("/"))
@@ -321,6 +383,8 @@ def apply_stage(stage, root, package, manifest, files=None):
 
 
 def restore_backup(backup, root, package, saved, absent):
+    _managed(saved + absent, root)
+    _managed(saved, backup)
     for rel in saved:
         src = os.path.join(backup, *rel.split("/"))
         dst = os.path.join(root, *rel.split("/"))
@@ -396,6 +460,10 @@ def read_backup_meta(backup):
     if not isinstance(saved, list) or not isinstance(absent, list):
         return None
     if not all(isinstance(x, str) and x for x in saved + absent):
+        return None
+    try:
+        _managed(saved + absent, backup)
+    except (UpdateError, OSError):
         return None
     return version, saved, absent
 
@@ -638,30 +706,189 @@ def is_visible_process(pid):
 
 
 def start_service(root, port, lan, visible=False):
-    devnull = open(os.devnull, "rb")
+    _check_port(port)
+    opts = dict(cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, close_fds=True)
+    if os.name != "nt":
+        script = "start-wb-proxy-lan.sh" if lan else "start-wb-proxy.sh"
+        subprocess.Popen([os.path.join(root, script), str(port)],
+                         start_new_session=True, **opts)
+        return
+
+    entry = os.path.join(root, "wb_upgrade.py")
+    if os.path.isfile(entry):
+        names = ("python.exe",) if visible else ("pythonw.exe", "python.exe")
+        candidates = [os.path.join(root, "python", name) for name in names]
+        python = next((path for path in candidates if os.path.isfile(path)), sys.executable)
+        cmd = [python, "-X", "utf8", "-u", entry, "--port", str(port)]
+        if lan:
+            cmd.append("--lan")
+    else:
+        bat = "start-wb-proxy" + ("-lan" if lan else "") + ("-visible" if visible else "")
+        cmd = ["cmd", "/d", "/c", bat + ".bat", str(port)]
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE" if visible else "CREATE_NO_WINDOW", 0)
+    return _launch_candidate(cmd, creationflags=flags, env=_restart_env(), **opts)
+
+
+def _restart_env():
+    env = os.environ.copy()
+    forced = env.get("WB_UPGRADE_FORCED", "")
+    for key in list(env):
+        if key.startswith(("WB_WIZARD_", "WB_UPGRADE_", "WB_HANDOFF_")) or key in (
+                "WB_GATEWAY_ENGINE", "WB_RESIDENT_WORKER", "WB_GO_PARENT",
+                "WB_GATEWAY_DEEP", "WB_GATEWAY_NATIVE_ROUTES"):
+            env.pop(key)
+    if forced in ("python", "go"):
+        env["WB_GATEWAY_ENGINE"] = forced
+    return env
+
+
+def _check_port(port):
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise UpdateError("无效的网关端口")
+
+
+def _check_pid(pid):
+    if type(pid) is not int or not 1 < pid < 0xffffffff or pid == os.getpid():
+        raise UpdateError("无效的网关进程")
+
+
+def _launch_candidate(cmd, **opts):
+    """A private, non-kill-on-close job owns only this restart and descendants."""
+    import ctypes
+    from ctypes import c_void_p
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = c_void_p
+    handle = kernel.CreateJobObjectW(None, None)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    job = c_void_p(handle)
     try:
-        if os.name == "nt":
-            if lan and visible:
-                bat = "start-wb-proxy-lan-visible.bat"
-            elif lan:
-                bat = "start-wb-proxy-lan.bat"
-            elif visible:
-                bat = "start-wb-proxy-visible.bat"
-            else:
-                bat = "start-wb-proxy.bat"
-            flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
-                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-            subprocess.Popen(["cmd", "/c", bat, str(port)], cwd=root,
-                             stdin=devnull, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=flags,
-                             close_fds=True)
-        else:
-            script = "start-wb-proxy-lan.sh" if lan else "start-wb-proxy.sh"
-            subprocess.Popen([os.path.join(root, script), str(port)], cwd=root,
-                             stdin=devnull, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(cmd, **opts)
+        if not kernel.AssignProcessToJobObject(job, c_void_p(int(proc._handle))):
+            error = ctypes.WinError(ctypes.get_last_error())
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise _UncertainExit("无法确认启动器退出，未覆盖程序文件") from exc
+            raise error
+    except BaseException:
+        kernel.CloseHandle(job)
+        raise
+
+    def finish(abort):
+        try:
+            if abort:
+                if not kernel.TerminateJobObject(job, 1):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                proc.wait(timeout=10)
+        finally:
+            kernel.CloseHandle(job)
+    return finish
+
+
+def _listen_for_stop(pipe, token, manager):
+    # The detached helper alone has the write end. It signals only after
+    # verifying the package and taking the program snapshot.
+    with pipe:
+        if pipe.readline(128).strip() != token.encode("ascii"):
+            return
+    sup = manager.p._HYBRID_SUPERVISOR
+    if sup and sup.control.managed_panel:
+        sup.control.drain_go(30)
+    elif sup:
+        sup.shutdown()
+    else:
+        manager.listener.shutdown()
+
+
+def _stop_running(pid, port):
+    _check_port(port)
+    _check_pid(pid)
+    if os.name != "nt":
+        if pid > 0x7fffffff:
+            raise UpdateError("无效的网关进程")
+        stop_gateway(pid)
+    elif os.environ.get("WB_HANDOFF_TOKEN"):
+        if (pid != os.getppid() or str(pid) != os.getenv("WB_HANDOFF_PID")
+                or str(port) != os.getenv("WB_HANDOFF_PORT")):
+            raise UpdateError("更新助手的父进程或端口不匹配")
+        owners = [pid]
+        if os.getenv("WB_GO_PARENT") == "1":
+            parent = int(os.environ["WB_HANDOFF_GO"])
+            _check_pid(parent)
+            if parent == pid:
+                raise UpdateError("无效的 Go 父进程")
+            owners.append(parent)
+        _signal_and_wait(owners, os.environ["WB_HANDOFF_TOKEN"])
+    elif os.getenv("WB_GO_PARENT") == "1" or os.getenv("WB_UPGRADE_LAUNCH") == "1":
+        raise UpdateError("缺少更新助手停服通道")
+    # An offline Windows invocation has no authority to kill any process.
+    if not wait_port_free(port):
+        raise UpdateError("端口 %s 未在超时内释放" % port)
+
+
+def _signal_and_wait(owners, token):
+    """Pin original process handles before requesting shutdown. Never kill by PID."""
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handles = []
+    try:
+        for pid in owners:
+            handle = kernel.OpenProcess(0x00100000, False, ctypes.c_ulong(pid))  # SYNCHRONIZE
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            handles.append(ctypes.c_void_p(handle))
+        print(token, flush=True)
+        for handle in handles:
+            if kernel.WaitForSingleObject(handle, 60000) != 0:
+                raise UpdateError("网关未完全退出，已取消文件替换")
     finally:
-        devnull.close()
+        for handle in handles:
+            kernel.CloseHandle(handle)
+
+
+def _retry_locked(fn, *args):
+    for attempt in range(21):
+        try:
+            return fn(*args)
+        except OSError as exc:
+            if (os.name != "nt" or attempt == 20 or
+                    not (isinstance(exc, PermissionError) or getattr(exc, "winerror", 0) in (32, 33))):
+                raise
+            time.sleep(.25)
+
+
+class _UncertainExit(UpdateError):
+    """No safe fallback until the candidate is known to be stopped."""
+
+
+def _restart_checked(start, root, port, lan, visible, version):
+    finish = start(root, port, lan, visible) if start else None
+    ready = False
+    try:
+        ready = wait_health(port, expect_version=version)
+        if not ready:
+            raise UpdateError("版本 %s 未在 45 秒内就绪" % version)
+    finally:
+        if callable(finish):
+            try:
+                finish(not ready)
+            except Exception as exc:
+                raise _UncertainExit("无法确认候选进程退出，未覆盖程序文件") from exc
+
+
+def _recover_service(start, root, port, lan, visible):
+    if start is None:
+        wait_health(port)
+        return
+    finish = start(root, port, lan, visible)
+    if callable(finish):
+        finish(False)
+    if not wait_health(port) and callable(finish):
+        raise UpdateError("原版本未就绪")
 
 
 def wait_health(port, timeout=45, expect_version=None):
@@ -719,7 +946,26 @@ def _spawn_helper(cmd, version, failure):
     else:
         kwargs["start_new_session"] = True
     try:
-        subprocess.Popen(cmd, **kwargs)
+        import threading
+        env = dict(os.environ, WB_HANDOFF_LAN=cmd[cmd.index("--lan") + 1])
+        kwargs["env"] = env
+        manager = getattr(sys.modules.get("wb_proxy"), "_GATEWAY_MANAGER", None)
+        if os.name == "nt" and manager is not None:
+            token = os.urandom(24).hex()
+            env.update(WB_HANDOFF_TOKEN=token, WB_HANDOFF_PID=str(os.getpid()),
+                       WB_HANDOFF_PORT=cmd[cmd.index("--port") + 1])
+            if env.get("WB_GO_PARENT") == "1":
+                sup = manager.p._HYBRID_SUPERVISOR
+                if not sup.control.managed_panel or sup.proc.pid != os.getppid():
+                    raise UpdateError("无法确认 Go 父进程")
+                env["WB_HANDOFF_GO"] = str(sup.proc.pid)
+            elif env.get("WB_RESIDENT_WORKER") == "1":
+                raise UpdateError("请先停止外部守护进程")
+            kwargs["stdout"] = subprocess.PIPE
+        proc = subprocess.Popen(cmd, **kwargs)
+        if kwargs["stdout"] == subprocess.PIPE:
+            threading.Thread(target=_listen_for_stop, args=(proc.stdout, token, manager),
+                             daemon=True).start()
     except Exception as exc:
         _write_status("failed", version, "%s: %s" % (failure, exc))
         raise UpdateError("%s: %s" % (failure, exc))
@@ -832,35 +1078,37 @@ def run_update(root, package, tag, version, port, lan, pid, repo,
         state.update({"backup": backup, "saved": saved, "absent": absent})
 
         mark("stopping", "正在停止网关")
+        _check_pid(pid)
+        _check_port(port)
         visible = is_visible_process(pid)
-        stop_gateway(pid)
+        _stop_running(pid, port)
         state["stopped"] = True
-        if not wait_port_free(port):
-            raise UpdateError("端口 %s 未在超时内释放" % port)
+
+        if not profile and start_service_fn is not None:
+            mark("backing_up", "正在备份账号和用量数据")
+            backup_upgrade_data(root)
 
         mark("applying", "正在安装程序")
-        apply_stage(stage, root, package, manifest, files)
-        state["applied"] = True
+        state["applied"] = True  # even a partial copy needs recovery
+        _retry_locked(apply_stage, stage, root, package, manifest, files)
 
         mark("restarting", "正在重启网关")
-        if start_service_fn is not None:
-            start_service_fn(root, port, lan, visible)
-        if not wait_health(port, expect_version=version):
-            raise UpdateError("新版本未在 45 秒内就绪")
+        _restart_checked(start_service_fn, root, port, lan, visible, version)
+        state["stopped"] = state["applied"] = False
         mark("succeeded", "已更新到 %s" % version)
         cleanup_after_success(root, version, keep_backups)
         return 0
     except Exception as exc:
         message = str(exc)[:200]
-        if state["applied"] or state["stopped"]:
+        if state["stopped"] and not isinstance(exc, _UncertainExit):
             mark("rolling_back", message)
             try:
-                if state["backup"]:
-                    restore_backup(state["backup"], root, package,
-                                   state["saved"], state["absent"])
-                if start_service_fn is not None:
-                    start_service_fn(root, port, lan, visible)
-                wait_health(port)
+                if state["applied"]:
+                    if start_service_fn is not None and not wait_port_free(port):
+                        raise UpdateError("新进程仍在监听，未覆盖程序文件")
+                    _retry_locked(restore_backup, state["backup"], root, package,
+                                  state["saved"], state["absent"])
+                _recover_service(start_service_fn, root, port, lan, visible)
             except Exception as exc2:
                 mark("failed", message + " / 回滚失败: " + str(exc2)[:120])
                 return 1
@@ -876,7 +1124,9 @@ def _snapshot_live(root, files, target):
     Only the files the backup says it manages are copied: those are exactly the
     ones a restore can touch, so nothing else needs putting back.
     """
+    _managed(files, root)
     shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
     saved = []
     for rel in files:
         src = os.path.join(root, *rel.split("/"))
@@ -904,12 +1154,12 @@ def _restore_snapshot(target, root, files, saved):
         path = os.path.join(root, *rel.split("/"))
         try:
             os.remove(path)
-        except OSError:
+        except FileNotFoundError:
             pass
 
 
 def run_rollback(root, package, version, port, pid, status_file=None,
-                 start_service_fn=_UNSET, keep_backups=1):
+                 start_service_fn=_UNSET, keep_backups=1, lan=None):
     """Restore the app layer from `updates/backup-<version>` and restart.
 
     The backup is the one a previous successful update left behind, so this is
@@ -920,7 +1170,11 @@ def run_rollback(root, package, version, port, pid, status_file=None,
     """
     if start_service_fn is _UNSET:
         start_service_fn = start_service
+    if lan is None:
+        lan = os.getenv("WB_HANDOFF_LAN") == "1"
     safety = os.path.join(backups_dir(root), SAFETY_DIR)
+    live_manifest = os.path.join(package, MANIFEST_NAME)
+    saved_manifest = os.path.join(safety, MANIFEST_NAME)
     state = {"stopped": False, "applied": False, "files": [], "saved": []}
     visible = False
 
@@ -939,38 +1193,40 @@ def run_rollback(root, package, version, port, pid, status_file=None,
         try:
             state["saved"] = _snapshot_live(root, files, safety)
             state["files"] = files
+            if os.path.isfile(live_manifest):
+                shutil.copy2(live_manifest, saved_manifest)
         except OSError as exc:
             raise UpdateError("无法备份当前版本: %s" % exc)
 
         mark("stopping", "正在停止网关")
+        _check_pid(pid)
+        _check_port(port)
         visible = is_visible_process(pid)
-        stop_gateway(pid)
+        _stop_running(pid, port)
         state["stopped"] = True
-        if not wait_port_free(port):
-            raise UpdateError("端口 %s 未在超时内释放" % port)
 
-        restore_backup(backup, root, package, saved, absent)
         state["applied"] = True
+        _retry_locked(restore_backup, backup, root, package, saved, absent)
 
         mark("restarting", "正在重启网关")
-        if start_service_fn is not None:
-            start_service_fn(root, port, False, visible)
-        if not wait_health(port, expect_version=version):
-            raise UpdateError("回退后的 %s 未在 45 秒内就绪" % version)
+        _restart_checked(start_service_fn, root, port, lan, visible, version)
+        state["stopped"] = state["applied"] = False
         mark("restored", "已回退到 %s" % version)
         cleanup_after_success(root, version, keep_backups)
         return 0
     except Exception as exc:
         message = str(exc)[:200]
-        if state["applied"] or state["stopped"]:
+        if state["stopped"] and not isinstance(exc, _UncertainExit):
             mark("rolling_back", message)
             try:
-                if state["files"]:
-                    _restore_snapshot(safety, root, state["files"],
-                                      state["saved"])
-                if start_service_fn is not None:
-                    start_service_fn(root, port, False, visible)
-                wait_health(port)
+                if start_service_fn is not None and not wait_port_free(port):
+                    raise UpdateError("新进程仍在监听，未覆盖程序文件")
+                _retry_locked(_restore_snapshot, safety, root, state["files"], state["saved"])
+                if os.path.isfile(saved_manifest):
+                    _retry_locked(shutil.copy2, saved_manifest, live_manifest)
+                elif os.path.isfile(live_manifest):
+                    os.remove(live_manifest)
+                _recover_service(start_service_fn, root, port, lan, visible)
             except Exception as exc2:
                 mark("failed", message + " / 恢复原版本失败: " + str(exc2)[:120])
                 return 1

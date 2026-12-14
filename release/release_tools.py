@@ -45,7 +45,7 @@ PACKAGE_ROOT = "wb-proxy"
 
 # Paths the updater must never touch. They travel with the archive's manifest
 # so #29 can assert the contract instead of hardcoding it a second time.
-PROTECTED = ["accounts/", "usage/"]
+PROTECTED = ["accounts/", "usage/", "subbridge-data/", "updates/", ".wb-data-backup/"]
 
 # Reproducible-build timestamp, the same convention the .ipk recipe uses.
 DEFAULT_EPOCH = 1700000000
@@ -161,6 +161,10 @@ def build_portable(version, tag, out_path, source=ROOT, runtime_dir=None,
     files.extend(bridge_assets)
     gateways = gateway_files(gateway_dir)
     files.extend(gateways)
+    # In-place extraction and the detached updater must obey the same boundary.
+    for name in files:
+        if (name.casefold() + "/").startswith(tuple(PROTECTED)):
+            raise SystemExit("Data directory in portable manifest: %s" % name)
     if len(files) != len(set(files)):
         raise SystemExit("清单与 bridge 产物存在重复路径")
 

@@ -145,6 +145,8 @@ class GatewayDispatch:
             return self._get_media_models(query)
         if path in ("/usage", "/v1/usage"):
             return self._get_v1_usage(query)
+        if path == "/settings/gateway/wizard":
+            return self._gateway_wizard(False)
         if path == "/settings/gateway":
             return self._gateway_panel(False)
         if path == "/settings/usage-index":
@@ -344,9 +346,13 @@ class GatewayDispatch:
             return self._route_shutdown()
         if path in ("/settings/gateway/restart-panel", "/settings/gateway/reload"):
             return self._managed_panel_action(path.rsplit("/", 1)[1])
+        if path == "/settings/gateway/next-engine":
+            return self._gateway_next_engine()
         if path == "/settings/gateway/selftest":
             import wb_gateway_selftest
             return wb_gateway_selftest.handle(self, app._GATEWAY_MANAGER)
+        if path == "/settings/gateway/wizard":
+            return self._gateway_wizard(True)
         if path == "/settings/gateway":
             return self._gateway_panel(True)
         if path == "/settings/save":

@@ -134,17 +134,16 @@ def _probe_running_instance(args):
         print()
         print("  Fix: stop whatever holds the port, then start again.")
         print("          %s   (shows the PID)" % app.port_owner_hint(args.port))
-        print("          %s   (stops every wb-proxy on this machine)"
+        print("          %s   (restart the proxy)"
               % app.restart_hint())
         print()
         raise SystemExit(1)
     if isinstance(existing, dict):
-        # Only OUR /health carries the account-pool fields ("accounts"). Other
-        # services can occupy the same port and also answer /health with JSON
-        # (a dev proxy, another gateway); treating that as "already running" made this
-        # launcher exit silently while the port belonged to someone else - the
-        # dashboard then showed a foreign UI and API calls failed with 401/404.
-        foreign = existing.get("service") or "accounts" not in existing
+        # Autonomous Go reports its engine and panel instead of the Python
+        # account pool. A generic HTTP 200 or the migration page is not enough.
+        go = (existing.get("engine") == "go" and existing.get("autonomous") is True
+              and existing.get("ok") is True and isinstance(existing.get("panel"), bool))
+        foreign = existing.get("service") or ("accounts" not in existing and not go)
         if foreign:
             who = existing.get("service") or "an unknown HTTP service"
             print()
@@ -160,7 +159,8 @@ def _probe_running_instance(args):
             raise SystemExit(1)
         print()
         print(f"  [已有一个反代在 {args.port} 端口运行，无需重复启动]")
-        print(f"  账号: {existing.get('uid', '?')} @ {existing.get('domain', '?')}")
+        if not go:
+            print(f"  账号: {existing.get('uid', '?')} @ {existing.get('domain', '?')}")
         print(f"  看板: http://127.0.0.1:{args.port}/")
         print()
         print("  如果要重启: 先把原来那个窗口关掉（或结束 python 进程），再运行本程序。")

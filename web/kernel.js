@@ -54,6 +54,98 @@
   }
   let data=null, dirty=false, reading=false, switching=false, submitting=false, until=0, timer=0, stale=false;
   let testing=false, managed=false, restarting=null, message='', actionError=false;
+  const upgradeReasons = new Map([
+    ['ready','已通过 Go 启动检查。'],
+    ['legacy','请先备份，再到用量存储将旧账本转换为 SQLite。'],
+    ['missing_go','未找到匹配的 Go 程序。'],
+    ['settings','请检查已保存的网关设置。'],
+    ['auth','请检查 API 密钥和访问权限。'],
+    ['accounts','请检查账号状态及可用额度。'],
+    ['providers','当前供应商配置暂不支持 Go。'],
+    ['media','当前媒体配置暂不支持 Go。'],
+    ['policy','请检查调度策略和模型权限。'],
+    ['restore','请先完成数据恢复。'],
+    ['rollback','已选择回退到 Python。'],
+    ['forced','启动配置已指定内核。'],
+    ['empty','尚未完成初始配置。']
+  ]);
+  const manualRestart='已保存。请手动重启容器或启动器使设置生效。';
+  let upgrade=null, upgradeMessage='', upgradeError=false, draining=false;
+  function upgradeFeedback(value,failed=false){
+    upgradeMessage=value;
+    upgradeError=failed;
+    text('UpgradeStatus',tr(value));
+    el('UpgradeStatus').dataset.error=failed?'1':'0';
+  }
+  function canUseGo(){
+    return upgrade?.mode==='python' && upgrade.locked===false &&
+      ['ready','rollback'].includes(upgrade.reason);
+  }
+  function showUpgrade(u){
+    upgrade=u?.enabled===true ? u : null;
+    el('Upgrade').hidden=!upgrade;
+    if(!upgrade){
+      upgradeMessage='';
+      upgradeError=false;
+      return;
+    }
+    dirty=false;
+    text('UpgradeNext',u.next==='go'?'Go':u.next==='python'?'Python':'—');
+    text('UpgradeBackup',u.backup || tr('暂无备份'));
+    text('UpgradeReason',tr(upgradeReasons.get(u.reason) || '暂时无法确认 Go 启动条件。'));
+    el('UpgradeReason').dataset.warn=['ready','rollback'].includes(u.reason)?'0':'1';
+    el('UpgradeLock').hidden=!u.locked;
+    el('UpgradeLegacy').hidden=u.reason!=='legacy';
+    el('Rollback').hidden=u.mode!=='go';
+    el('SwitchGo').hidden=u.mode!=='python';
+    const pending=u.mode!==u.next && (u.mode==='go' || canUseGo());
+    upgradeFeedback(upgradeMessage || (pending ? manualRestart : ''),upgradeError);
+  }
+  async function chooseEngine(engine){
+    const rollback=engine==='python';
+    if(!upgrade || upgrade.locked!==false || draining || submitting || reading || testing || restarting || stale ||
+       (rollback ? upgrade.mode!=='go' : !canUseGo())) return;
+    const question=rollback?'确定回退到 Python？网关会停止接收新请求，等待在途请求完成后自动重启。请先保存其他修改。':
+      '确定下次启动使用 Go？保存后需手动重启容器或启动器。';
+    if(!confirm(tr(question)+'\n\n'+tr('切换沿用当前账本，不会用备份覆盖历史记录。'))) return;
+    submitting=true;
+    clearTimeout(timer);
+    controls();
+    upgradeFeedback('正在保存启动选择…');
+    try{
+      const result=await postJSON('/settings/gateway/next-engine',{engine});
+      if(result?.ok!==true) throw new Error('engine selection failed');
+      if(rollback && result.switching===true && result.restart_required===false){
+        draining=true;
+        upgradeFeedback('正在自动回退到 Python。页面将在数秒后刷新，请重新登录。');
+        setTimeout(()=>{panelClearToken(); window.location.reload();},5000);
+      }else if(result.restart_required===true){
+        upgradeFeedback(manualRestart);
+      }else throw new Error('unknown engine response');
+      // Keep the confirmed selection when a language change redraws this snapshot.
+      upgrade.next=engine;
+      text('UpgradeNext',rollback?'Python':'Go');
+    }catch{
+      upgradeFeedback('无法确认切换结果，请刷新检查下次启动设置。',true);
+    }finally{
+      submitting=false;
+      controls();
+      if(!draining) schedule();
+    }
+  }
+  el('Rollback').onclick=()=>chooseEngine('python');
+  el('SwitchGo').onclick=()=>chooseEngine('go');
+  el('UpgradeLegacy').onclick=()=>{
+    if(document.documentElement.dataset.ui==='next') window.nextSettingsGroup('system',null,{noScroll:true});
+    else filterSettingsCategory('system');
+    requestAnimationFrame(()=>{
+      const section=document.getElementById('usageDbSection');
+      section.scrollIntoView({block:'center'});
+      const title=section.querySelector('h2');
+      title.tabIndex=-1;
+      title.focus({preventScroll:true});
+    });
+  };
   function feedback(value, failed=false){
     message=value;
     actionError=failed;
@@ -64,7 +156,9 @@
     // A failed status lookup must not temporarily unlock the old switcher.
     managed=rt.managed_panel===true || (managed && !rt.ok && rt.managed_panel==null);
     for(const id of ['Managed','PanelBox','RestartBox','GoPid']) el(id).hidden=!managed;
-    for(const id of ['Modes','SwitchActions','SavedBox','UptimeBox']) el(id).hidden=managed;
+    for(const id of ['Modes','SwitchActions','SavedBox']) el(id).hidden=managed || !!upgrade;
+    el('UptimeBox').hidden=managed;
+    el('Panel').classList.toggle('kp-upgrade-only',!!upgrade && !managed);
     if(!managed){
       restarting=null;
       message='';
@@ -98,41 +192,45 @@
     return !document.hidden && !panel.hidden && panel.getClientRects().length && PANEL_READY && !GATEWAY_DOWN;
   }
   function controls(){
-    const busy=!data || switching || submitting || stale || !!restarting;
+    const busy=!data || draining || switching || submitting || stale || !!restarting;
     selftest.block(busy || (managed && (!data.runtime?.ok || data.runtime.panel_healthy===false)));
     el('RestartPanel').disabled=el('Reload').disabled=!managed || busy || testing || reading || !data.runtime?.ok;
-    const locked=managed || testing || busy || !!data.override;
+    el('Rollback').disabled=busy || reading || testing || upgrade?.mode!=='go' || upgrade.locked!==false;
+    el('SwitchGo').disabled=busy || reading || testing || !canUseGo();
+    el('UpgradeLegacy').disabled=busy || testing;
+    const locked=managed || !!upgrade || testing || busy || !!data.override;
     el('Modes').disabled=locked;
     const choice=radios.find(r=>r.checked);
     const blocked=locked || reading || !choice || choice.disabled;
     el('Apply').disabled=blocked;
     el('Save').disabled=blocked || !dirty;
-    el('Refresh').disabled=reading || submitting;
+    el('Refresh').disabled=reading || submitting || draining;
     text('Apply',tr(data && choice && choice.value===data.running ? '保存并重启内核' : '保存并切换'));
   }
   function render(d){
     const rt=d.runtime||{}, live=d.live||{}, ledger=d.ledger||{};
     const changed=data && d.generation!==data.generation;
     data=d;
+    showUpgrade(d.upgrade);
     panelStatus(d,rt);
     if(changed && dirty){ stale=true; }
     if(!dirty){
       for(const r of radios) r.checked=r.value===d.saved?.mode;
       el('Fallback').checked=d.fallback;
     }
-    el('Fallback').disabled=managed || !!d.fallback_override;
-    for(const r of radios) r.disabled=managed || r.value!=='python' && (!d.go_available || (r.value==='native' && (!d.sqlite || !!ledger.unresolved)));
+    el('Fallback').disabled=managed || !!upgrade || !!d.fallback_override;
+    for(const r of radios) r.disabled=managed || !!upgrade || r.value!=='python' && (!d.go_available || (r.value==='native' && (!d.sqlite || !!ledger.unresolved)));
     const warnings=[];
     const unresolved=ledger.unresolved ?? rt.unresolved;
     const blocked=rt.blocked || rt.deep_blocked || unresolved>0;
-    if(!managed){
+    if(!managed && !upgrade){
       if(d.override) warnings.push(reasons.overridden);
       if(d.reason && reasons[d.reason]) warnings.push(reasons[d.reason]);
       if(!d.go_available) warnings.push(reasons.missing_go);
       if(d.pending) warnings.push('已保存的配置与当前运行内核不同。');
       if(d.fallback_override) warnings.push('自动回退由环境变量控制。');
     }
-    if((managed || d.go_available) && d.sqlite===false) warnings.push(reasons.requires_sqlite);
+    if(!upgrade && (managed || d.go_available) && d.sqlite===false) warnings.push(reasons.requires_sqlite);
     if(unresolved>0) warnings.push(reasons.unresolved);
     else if(blocked) warnings.push(managed?'Go 已暂停接收请求，请检查调度配置和用量账本。':'结算异常，原生请求已暂停。请检查数据库和运行日志。');
     if(stale) warnings.push(reasons.stale);
@@ -143,7 +241,8 @@
     text('State',tr(state));
     el('State').dataset.warn=state==='运行中'?'0':'1';
     const activeRoutes=d.routes ?? rt.native_routes;
-    showMode('Running',managed?'native':d.running,activeRoutes);
+    const mode=upgrade ? (upgrade.mode==='go'?'native':'python') : d.running;
+    showMode('Running',managed?'native':mode,activeRoutes);
     if(managed) text('Running',tr('Go 主程序'));
     showMode('Saved',d.saved?.mode,d.saved?.routes);
     text('Store',d.sqlite?'SQLite':d.sqlite===false?'JSONL':'—');
@@ -213,13 +312,13 @@
     if(visible() || switching) timer=setTimeout(refresh,switching || restarting?1000:5000);
   }
   async function refresh(){
-    if(reading || submitting || (!visible() && !switching)) return;
+    if(draining || reading || submitting || (!visible() && !switching)) return;
     reading=true;
     controls();
     try{
       const d=await getJSON('/settings/gateway');
       switching=false;
-      if(managed && !dirty) stale=false;
+      if((managed || upgrade) && !dirty) stale=false;
       render(d);
     }catch(err){
       if(switching && Date.now()<until) return;
@@ -259,7 +358,7 @@
   el('RestartPanel').onclick=()=>manage(true);
   el('Reload').onclick=()=>manage(false);
   async function save(apply){
-    if(managed || testing || !data || submitting || switching || stale) return;
+    if(upgrade || managed || testing || !data || submitting || switching || stale) return;
     if(apply && !confirm(tr('确定重启网关内核？切换期间暂不接收新请求，超时后保留当前内核。'))) return;
     submitting=true;
     clearTimeout(timer);
@@ -283,7 +382,7 @@
     }
   }
   el('Modes').addEventListener('change',()=>{dirty=true;text('Hint',tr('修改尚未保存'));controls();});
-  el('Refresh').onclick=()=>{dirty=false;stale=false;refresh();};
+  el('Refresh').onclick=()=>{dirty=false;stale=false;upgradeMessage='';upgradeError=false;refresh();};
   el('Save').onclick=()=>save(false);
   el('Apply').onclick=()=>save(true);
   const wake=()=>{if(visible())refresh();else if(!switching)clearTimeout(timer);};
@@ -297,4 +396,186 @@
   }).observe(document.documentElement,{attributes:true,attributeFilter:['data-lang']});
   window.addEventListener('load',wake);
   setTimeout(wake,500);
+})();
+
+// The management session belongs to the old process. Progress and health
+// remain public on the same origin during the handoff.
+(function installGatewayWizard(){
+  const dialog = document.getElementById('gatewayWizard');
+  const el = name => document.getElementById('gw'+name);
+  const review = el('Review');
+  if(!dialog?.showModal || !review || typeof MutationObserver !== 'function') return;
+  const words = {
+    review:['重新打开 Go 升级向导','重新開啟 Go 升級精靈','Review Go upgrade'],
+    offer:['切换到 Go 内核','切換到 Go 核心','Switch to the Go engine'],
+    running:['正在升级，请保持页面打开','正在升級，請保持頁面開啟','Upgrading • keep this page open'],
+    done:['升级成功','升級成功','Upgrade complete'],
+    failed:['升级未完成','升級未完成','Upgrade failed'],
+    sqlite:['沿用当前 SQLite 账本，无需转换。','沿用目前的 SQLite 帳本，無需轉換。','Keep the current SQLite ledger without conversion.'],
+    jsonl:['先备份历史记录，再将 JSONL 转为 SQLite。','先備份歷史紀錄，再將 JSONL 轉為 SQLite。','Back up the history, then convert JSONL to SQLite.'],
+    notice:['开始后将等待现有请求结束，服务会短暂中断。恢复后请重新登录。','開始後會等待現有請求結束，服務會短暫中斷。恢復後請重新登入。','Active requests will finish before a brief interruption. Sign in again when service resumes.'],
+    report:['升级报告','升級報告','Upgrade report'],
+    accounts:['账号数','帳號數','Accounts'],requests:['历史请求','歷史請求','Historical requests'],credit:['积分','點數','Credits'],
+    backup:['备份文件','備份檔案','Backup file'],
+    later:['稍后再说','稍後再說','Later'],keep:['保留 Python，不再提醒','保留 Python，不再提醒','Keep Python and stop reminders'],
+    toGo:['启用 Go','啟用 Go','Enable Go'],
+    start:['转换并启用 Go','轉換並啟用 Go','Convert and enable Go'],dismiss:['已查看报告','已檢視報告','Dismiss report'],
+    error:['操作未确认，请刷新查看状态。','操作未確認，請重新整理查看狀態。','Action unconfirmed. Refresh to check the status.'],
+    reconnect:['正在重新连接…','正在重新連線…','Reconnecting…'],
+    check:['检查兼容性','檢查相容性','Checking compatibility'],
+    p_backup:['正在备份','正在備份','Backing up'],convert:['转换账本','轉換帳本','Converting ledger'],
+    verify:['核对记录','核對紀錄','Verifying records'],p_start:['启动服务','啟動服務','Starting service'],
+    health:['等待服务恢复','等待服務恢復','Waiting for service'],
+    ready:['兼容性检查通过','相容性檢查通過','Compatibility check passed'],
+    auth:['请检查认证设置','請檢查驗證設定','Check authentication settings'],
+    policy:['策略不兼容','策略不相容','Incompatible policy'],
+    r_accounts:['请检查账号配置','請檢查帳號設定','Check account configuration'],
+    media:['媒体设置不兼容','媒體設定不相容','Incompatible media settings'],
+    providers:['供应商配置不兼容','供應商設定不相容','Incompatible provider settings'],
+    settings:['请检查网关设置','請檢查閘道設定','Check gateway settings'],
+    missing_go:['未找到 Go 内核','找不到 Go 核心','Go engine missing'],
+    restore:['请检查恢复状态','請檢查還原狀態','Check restore status'],
+    r_backup:['备份失败','備份失敗','Backup failed'],conversion:['转换失败','轉換失敗','Conversion failed'],
+    ledger:['账本检查失败','帳本檢查失敗','Ledger check failed'],
+    busy:['服务繁忙，请稍后重试','服務忙碌，請稍後再試','Service busy. Try again later.'],
+    interrupted:['升级中断','升級中斷','Upgrade interrupted']
+  };
+  const endpoint = '/settings/gateway/wizard';
+  const actions = [...dialog.querySelectorAll('button[data-wiz]')];
+  let state, unavailable=false, busy=false, requested=false, generation=0, reconnect=false;
+  function render(){
+    const lang=window.WB_I18N?.current();
+    const t=k=>words[k]?.[lang==='en'?2:lang==='zh-Hant'?1:0] || '—';
+    review.textContent=t('review');
+    review.disabled=busy;
+    if(!state) return;
+    const s=state, running=s.state==='running', report=['done','failed'].includes(s.state);
+    const fmt=new Intl.NumberFormat(lang,{maximumFractionDigits:10});
+    const number=n=>Number.isFinite(n)?fmt.format(n):'—';
+    dialog.querySelectorAll('[data-wiz]').forEach(node=>node.textContent=t(node.dataset.wiz==='start' && s.storage==='sqlite'?'toGo':node.dataset.wiz));
+    el('Storage').textContent=(report?t('report'):'Go')+' · '+(s.storage==='sqlite'?'SQLite':s.state==='done'?'JSONL → SQLite':'JSONL');
+    el('Title').textContent=t(s.state);
+    el('Info').textContent=report?'':t(s.storage)+' '+t('notice');
+    for(const key of ['Accounts','Requests','Tokens','Credit']) el(key).textContent=number(s[key.toLowerCase()]);
+    el('Backup').textContent=s.backup || '—';
+    dialog.querySelector('summary').textContent=t('backup')+' · '+(s.backup?.length>34?s.backup.slice(0,18)+'…'+s.backup.slice(-12):s.backup || '—');
+    el('Result').textContent=t(['accounts','backup'].includes(s.reason)?'r_'+s.reason:s.reason);
+    el('Result').classList.toggle('blocked',s.reason!=='ready');
+    el('Progress').hidden=!running;
+    if(running){
+      const percent=Math.max(0,Math.min(100,Number(s.percent)||0));
+      el('Progress').querySelector('progress').value=percent;
+      const phase=['start','backup'].includes(s.phase)?'p_'+s.phase:s.phase;
+      el('Phase').textContent=(reconnect?t('reconnect'):t(phase))+' · '+percent+'%'+
+        (s.total>0?' · '+number(s.processed)+' / '+number(s.total):'');
+    }
+    for(const b of actions){
+      const action=b.dataset.wiz;
+      b.hidden=running || (report !== (action==='dismiss'));
+      b.disabled=busy || (action==='start' && s.reason!=='ready');
+    }
+  }
+  let job='';
+  function ticket(value){
+    job=/^[a-f0-9]{24}$/i.test(value)?value:'';
+    try {
+      if(job) sessionStorage.setItem('wbUpgradeJob',job);
+      else sessionStorage.removeItem('wbUpgradeJob');
+    } catch {}
+  }
+  async function probe(path){
+    const headers=path==='/upgrade/progress' && job?{'X-WB-Upgrade-ID':job}:{};
+    return fetch(path,{headers,cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(4500)});
+  }
+  async function follow(){
+    let seen=false, misses=0;
+    while(state?.state==='running'){
+      await new Promise(resolve=>setTimeout(resolve,1200));
+      try {
+        const res=await probe('/upgrade/progress');
+        if(!res.ok) throw Error();
+        const {phase,percent,processed,total}=await res.json();
+        if(!phase || !Number.isFinite(percent)) throw Error();
+        Object.assign(state,{phase,percent,processed,total});
+        seen=true; misses=0; reconnect=false;
+        render();
+        if(!['done','failed'].includes(phase)) continue;
+      } catch {
+        reconnect=true; misses++; render();
+        if(misses<2) continue;
+      }
+      try {
+        const response=await probe('/health');
+        if(response.status!==200) continue;
+        const health=await response.json().catch(()=>null);
+        if(health?.upgrading || health?.ok===false) continue;
+        // A fast switch can finish between polls. If the progress server
+        // was never seen, first rule out the original, still draining host.
+        if(!seen && PANEL_READY){
+          try {
+            const result=await getJSON(endpoint);
+            if(!['done','failed'].includes(result.wizard?.state)) continue;
+          } catch { if(PANEL_READY) continue; }
+        }
+        ticket('');
+        panelClearToken();
+        window.location.reload();
+        return;
+      } catch { /* The temporary listener may just have closed. */ }
+    }
+  }
+  async function request(action){
+    if(busy || review.hidden || state?.state==='running') return;
+    const current=generation;
+    busy=true; el('Error').textContent=''; render();
+    try {
+      const result=await (action?postJSON(endpoint,{action}):getJSON(endpoint));
+      if(current!==generation || !PANEL_READY) return;
+      if(!result.ok) throw Error();
+      state=result.wizard;
+      unavailable=!state;
+      review.hidden=unavailable;
+      if(state?.state==='running'){
+        let id=state.job;
+        try { id ||= sessionStorage.getItem('wbUpgradeJob'); } catch {}
+        ticket(id);
+      } else ticket('');
+      if(!['offer','running','done','failed'].includes(state?.state)){
+        state=null;
+        if(dialog.open) dialog.close();
+        return;
+      }
+      render();
+      if(!dialog.open){ dialog.showModal(); el('Title').focus(); }
+      if(state.state==='running') follow();
+    } catch {
+      if(current!==generation) return;
+      const lang=window.WB_I18N?.current();
+      const msg=words.error[lang==='en'?2:lang==='zh-Hant'?1:0];
+      if(dialog.open) el('Error').textContent=msg;
+      else toast(msg,'error');
+    } finally {
+      if(current===generation){busy=false;render();}
+    }
+  }
+  review.onclick=()=>request('review');
+  actions.forEach(b=>b.onclick=()=>request(b.dataset.wiz));
+  dialog.addEventListener('cancel',event=>{
+    event.preventDefault();
+    if(state?.state==='offer') request('later');
+    else if(state?.state!=='running') request('dismiss');
+  });
+  new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-lang']});
+  window.gatewayWizard={
+    configure(enabled,initial){
+      review.hidden=!enabled || unavailable;
+      if(enabled && initial && !requested){requested=true;request();}
+    },
+    reset(){
+      if(state?.state==='running') return;
+      generation++; unavailable=false; requested=false; busy=false; state=null; review.hidden=true;
+      if(dialog.open) dialog.close();
+    }
+  };
+  render();
 })();

@@ -137,7 +137,7 @@ class GatewayControl:
             conn.close()
 
     def panel_action(self, action):
-        if not self.managed_panel or action not in ("reload", "restart-panel"):
+        if not self.managed_panel or action not in ("reload", "restart-panel", "switch-python"):
             raise ValueError("unsupported gateway action")
         result = self._admin("/" + action, 5, {"epoch": self.epoch})
         if result.get("epoch") != self.epoch:

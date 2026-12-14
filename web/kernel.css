@@ -60,3 +60,16 @@
 @media(max-width:540px){
  #kernelPanel #kernelManaged button{flex:1 1 120px}
 }
+
+#kernelUpgrade{padding:15px;margin:16px 0;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+#kernelUpgrade p{margin:8px 0;line-height:1.6}
+#kernelUpgradeNext{color:var(--accent)}
+#kernelUpgradeBackup{font-family:var(--mono,monospace)}
+#kernelUpgrade .kp-actions{margin-top:10px}
+#kernelUpgradeStatus:not(:empty){margin-top:12px;border-top:1px solid var(--line);padding-top:10px;line-height:1.6}
+#kernelUpgradeStatus[data-error="1"],#kernelUpgradeLock,#kernelUpgradeReason[data-warn="1"]{color:var(--warn)}
+@media(max-width:540px){
+ #kernelUpgrade .kp-actions button{flex:1 1 auto;white-space:normal}
+}
+
+@media(min-width:1001px){#kernelPanel.kp-upgrade-only .kp-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}

@@ -33,6 +33,18 @@ def initialize(runtime):
 
 
 
+def _gateway_same_origin(headers):
+    # Go preserves the public Host when forwarding to the private HTTP panel.
+    # Do not use forwarding headers or the private listener's address.
+    if hasattr(headers, "get_all") and any(
+            len(headers.get_all(name, [])) > 1 for name in ("Host", "Origin", "Sec-Fetch-Site")):
+        return False
+    host = headers.get("Host", "")
+    return (re.fullmatch(r"(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?", host) is not None
+            and headers.get("Origin", "").lower() == "http://" + host.lower()
+            and headers.get("Sec-Fetch-Site", "same-origin") == "same-origin")
+
+
 class ManagementRoutes:
     def _download(self, filename, obj):
         """Send a JSON document as a browser download.
@@ -144,6 +156,71 @@ class ManagementRoutes:
         except Exception:
             return self._error(503, "gateway_unavailable")
         return self._json(200, {"ok": True})
+
+    def _gateway_wizard(self, write):
+        if not self._panel_ok():
+            return self._error(401, "panel password required", "invalid_request_error")
+        if write:
+            if not _gateway_same_origin(self.headers):
+                return self._error(403, "same_origin_required", "invalid_request_error")
+            payload = self._payload_or_error()
+            if payload is None:
+                return
+            if (not isinstance(payload, dict) or set(payload) != {"action"}
+                    or payload["action"] not in ("later", "keep", "start", "dismiss", "review")):
+                return self._error(400, "invalid_wizard_action", "invalid_request_error")
+
+        # The wizard owns availability and transitions, including report
+        # acknowledgement after switching to a Go-managed panel.
+        try:
+            import wb_wizard
+            if write:
+                wizard = wb_wizard.decide(app.ACCOUNTS_DIR, app.USAGE_DIR, payload["action"],
+                                          app._GATEWAY_MANAGER)
+            else:
+                wizard = wb_wizard.view(app.ACCOUNTS_DIR, app.USAGE_DIR)
+        except ValueError:
+            return self._error(409, "wizard_conflict", "invalid_request_error")
+        except Exception:
+            return self._error(503, "wizard_unavailable", "server_error")
+        return self._json(200, {"ok": True, "wizard": wizard})
+
+    def _gateway_next_engine(self):
+        if not self._panel_ok():
+            return self._error(401, "panel password required", "invalid_request_error")
+        if os.environ.get("WB_UPGRADE_LAUNCH") != "1":
+            return self._error(409, "upgrade_launcher_required", "invalid_request_error")
+
+        if not _gateway_same_origin(self.headers):
+            return self._error(403, "same_origin_required", "invalid_request_error")
+
+        payload = self._payload_or_error()
+        if payload is None:
+            return
+        if (not isinstance(payload, dict) or set(payload) != {"engine"}
+                or payload["engine"] not in ("python", "go")):
+            return self._error(400, "invalid_engine", "invalid_request_error")
+        engine = payload["engine"]
+        try:
+            import wb_upgrade
+            wb_upgrade.select(app.ACCOUNTS_DIR, app.USAGE_DIR, engine)
+        except ValueError:
+            return self._error(409, "engine_selection_unavailable", "invalid_request_error")
+        except (OSError, KeyError, ImportError):
+            return self._error(503, "engine_selection_failed", "server_error")
+
+        control = getattr(app, "_HYBRID_CONTROL", None)
+        if (engine == "python" and os.environ.get("WB_UPGRADE_MODE") == "go"
+                and getattr(control, "managed_panel", False) is True):
+            try:
+                control.panel_action("switch-python")
+            except Exception:
+                # The durable choice already succeeded. A manual restart can
+                # still complete it even if the parent did not acknowledge.
+                pass
+            else:
+                return self._json(200, {"ok": True, "restart_required": False, "switching": True})
+        return self._json(200, {"ok": True, "restart_required": True})
 
     def _gateway_panel(self, write):
         if not self._panel_ok():

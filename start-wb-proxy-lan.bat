@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 rem ===========================================================
 rem  WorkBuddy proxy - LAN mode
 rem
@@ -24,11 +24,13 @@ rem ===========================================================
 
 set "PORT=%~1"
 if "%PORT%"=="" set "PORT=8788"
-set "KEY=%~2"
+if not "%~2"=="" set "API_KEY=%~2"
 set "HERE=%~dp0"
+rem Keep --probe-only on wb_proxy.py. Only the service goes through the upgrade gate.
 set "SCRIPT=%HERE%wb_proxy.py"
+set "ENTRY=%SCRIPT%"
+if exist "%HERE%wb_upgrade.py" set "ENTRY=%HERE%wb_upgrade.py"
 set "PYARGS=--port %PORT% --lan"
-if not "%KEY%"=="" set "PYARGS=%PYARGS% --api-key %KEY%"
 
 if not exist "%SCRIPT%" goto no_script
 
@@ -75,7 +77,7 @@ if not errorlevel 3 goto refused_start
 :start_headless
 rem Launch the service headless: no console window, nothing in the
 rem taskbar, and closing any window never stops it.
-start "" "%PYW%" "%SCRIPT%" %PYARGS%
+start "" "%PYW%" -X utf8 -u "%ENTRY%" %PYARGS%
 
 rem Open a live log viewer in its own console window. The viewer
 rem waits quietly while the service starts and closes itself when
@@ -175,7 +177,7 @@ echo   Keep this window open. Closing it stops the server.
 echo ===========================================================
 echo.
 
-"%PYEXE%" "%SCRIPT%" %PYARGS%
+"%PYEXE%" -X utf8 -u "%ENTRY%" %PYARGS%
 
 echo.
 echo [server exited]

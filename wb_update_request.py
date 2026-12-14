@@ -218,9 +218,10 @@ def status():
     if _systemd_enabled() or external_enabled():
         return _bridge_status()
     if wb_update_portable.available():
-        return {"install_enabled": True,
+        return {"install_enabled": True, "portable_upgrade": True,
                 "installation": wb_update_portable.status()}
     return {"install_enabled": False,
+            **({"docker_upgrade": True} if os.getenv("WB_DOCKER_UPGRADE") == "1" else {}),
             "installation": {"state": "idle", "version": "", "message": ""}}
 
 

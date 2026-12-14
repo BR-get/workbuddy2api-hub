@@ -7,6 +7,8 @@ import logging
 import math
 import os
 import secrets
+import shutil
+import stat as filemode
 import sqlite3
 import tempfile
 import threading
@@ -143,6 +145,10 @@ def _insert(cx, state, row, raw, archived=False):
     if not row.get("error"):
         _write_one(cx, sql._ADD, (event[3] or "(unattributed)", event[4] or "?", idx, *event[7:13]))
     state["legacy"] |= not bool(event[2])
+    _add_totals(state, event)
+
+
+def _add_totals(state, event):
     state["requests"] += event[7]
     state["tokens"] += event[12]
     state["credit"] += event[13]
@@ -211,10 +217,89 @@ def runtime_files(accounts):
                     yield file
 
 
-def convert(directory, progress=None, accounts=None):
-    """Build in the same directory and publish only a fully verified database."""
-    import wb_usage_sqlite as sql
+def _legacy_records(path, stamp):
+    """Read the same physical records in the same order for preview and import."""
     import wb_usage_io as journal
+    if stamp[2]:
+        with gzip.open(journal.pruned_path(path), "rb") as archived:
+            for raw in archived:
+                if raw.strip():
+                    yield True, json.loads(raw), raw
+    if stamp[0][0]:
+        with journal.open_log(path) as src:
+            for raw in src:
+                if raw.strip():
+                    yield False, json.loads(raw), raw if raw.endswith(b"\n") else raw + b"\n"
+
+
+def _upgrade_sqlite(file):
+    # Even mode=ro can create -wal/-shm. immutable avoids this for a standalone
+    # database, but ignores committed WAL frames, so replay those on a copy.
+    files = (file, file.with_name(NAME + "-wal"), file.with_name(NAME + "-journal"))
+
+    def stamps():
+        result = {}
+        for source in files:
+            try:
+                st = source.lstat()
+            except FileNotFoundError:
+                continue
+            if not filemode.S_ISREG(st.st_mode):
+                raise ValueError("unsafe ledger file")
+            result[source] = st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+        return result
+
+    before = stamps()
+    if len(before) == 1 and file in before:
+        uri = file.resolve().as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as cx:
+            cx.execute("PRAGMA trusted_schema=OFF")
+            state = _verify(cx)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in before:
+                shutil.copyfile(source, Path(tmp) / source.name)
+            if before != stamps():
+                raise ValueError("ledger changed during snapshot")
+            with closing(sqlite3.connect((Path(tmp) / NAME).as_uri() + "?mode=rw", uri=True)) as cx:
+                cx.execute("PRAGMA trusted_schema=OFF")
+                return _verify(cx)
+    if before != stamps():
+        raise ValueError("ledger changed during snapshot")
+    return state
+
+
+def measure_upgrade(directory):
+    """Preview logical ledger totals and physical conversion work without writes."""
+    import wb_usage_sqlite as sql
+    base = Path(directory)
+    if os.path.lexists(base / NAME):
+        state = _upgrade_sqlite(base / NAME)
+    else:
+        if any(os.path.lexists(base / (NAME + suffix)) for suffix in ("-wal", "-journal", "-shm")):
+            raise ValueError("orphaned ledger sidecar")
+        path = str(base / "usage.jsonl")
+        stamp = sql._stamp(path)
+        state = _blank()
+        for archived, row, raw in _legacy_records(path, stamp):
+            state["archived" if archived else "rows"] += 1
+            _add_totals(state, sql._event(0, row, raw, row.get("outcome")))
+        if stamp != sql._stamp(path) or (base / NAME).exists():
+            raise ValueError("source changed during measurement")
+    if not math.isfinite(state["credit"]):
+        raise ValueError("invalid ledger credit")
+    return dict(requests=state["requests"], tokens=state["tokens"], credit=state["credit"],
+                total=state["rows"] + state["archived"])
+
+
+_PROGRESS_BATCH = 1000
+
+
+def convert(directory, progress=None, accounts=None, row_progress=None, expected=None):
+    """Publish only a verified database. row_progress counts imported records
+    including pruned history, before verification and atomic publication.
+    """
+    import wb_usage_sqlite as sql
     base = Path(directory)
     base.mkdir(parents=True, exist_ok=True)
     target = base / NAME
@@ -228,22 +313,19 @@ def convert(directory, progress=None, accounts=None):
         with closing(sqlite3.connect(str(staging))) as cx:
             _create(cx)
             cx.execute("BEGIN IMMEDIATE")
-            if stamp[2]:
-                with gzip.open(journal.pruned_path(path), "rb") as archived:
-                    for raw in archived:
-                        if raw.strip():
-                            _insert(cx, state, json.loads(raw), raw, True)
             next_percent = 10
-            if stamp[0][0]:
-                with journal.open_log(path) as src:
-                    for raw in src:
-                        if not raw.strip():
-                            continue
-                        row = json.loads(raw)
-                        _insert(cx, state, row, raw if raw.endswith(b"\n") else raw + b"\n")
-                        if progress and state["offset"] * 100 >= next_percent * stamp[0][0]:
-                            progress("SQLite import %d%%" % min(99, state["offset"] * 100 // stamp[0][0]))
-                            next_percent = (state["offset"] * 100 // stamp[0][0] // 10 + 1) * 10
+            processed = 0
+            for archived, row, raw in _legacy_records(path, stamp):
+                _insert(cx, state, row, raw, archived)
+                processed += 1
+                if row_progress is not None and processed % _PROGRESS_BATCH == 0:
+                    row_progress(processed)
+                if not archived and progress and state["offset"] * 100 >= next_percent * stamp[0][0]:
+                    percent = state["offset"] * 100 // stamp[0][0]
+                    progress("SQLite import %d%%" % min(99, percent))
+                    next_percent = (percent // 10 + 1) * 10
+            if row_progress is not None and (not processed or processed % _PROGRESS_BATCH):
+                row_progress(processed)
             for file in [*(base / key for key in AUX), *runtime_files(accounts)]:
                 name = file.name
                 if file.is_file():
@@ -258,7 +340,13 @@ def convert(directory, progress=None, accounts=None):
             cx.commit()
             if progress:
                 progress("SQLite verifying %d rows" % state["rows"])
-            _verify(cx)
+            verified = _verify(cx)
+            if expected is not None and (
+                    verified["rows"] + verified["archived"] != expected["total"]
+                    or any(verified[k] != expected[k] for k in ("requests", "tokens"))
+                    or not math.isclose(verified["credit"], expected["credit"],
+                                        rel_tol=1e-12, abs_tol=1e-7)):
+                raise ValueError("upgrade totals changed before publication")
         if stamp != sql._stamp(path) or target.exists():
             raise ValueError("source changed during conversion")
         os.chmod(staging, 0o600)

@@ -381,6 +381,9 @@ class HybridSupervisor(object):
         if peer and peer.managed:
             if peer.poll() is not None:
                 return
+            if os.environ.get("WB_WIZARD_JOB"):
+                import wb_wizard
+                wb_wizard.ready(proxy.ACCOUNTS_DIR, self.control)
             print("WB_PANEL_READY=127.0.0.1:%d" % internal_port, file=sys.__stdout__, flush=True)
         status_file = os.environ.get("WB_GATEWAY_TEST_STATUS_FILE")
         if status_file:

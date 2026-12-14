@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 )
 
+var errDiskAuth = errors.New("invalid gateway authentication policy")
+
 // diskSettings constructs the admission fields off to the side. Never publish a
 // half-parsed policy, and never include settings values in a startup error.
 func diskSettings(raw []byte, p *deepPolicy) error {
@@ -22,13 +24,17 @@ func diskSettings(raw []byte, p *deepPolicy) error {
 	if p == nil || !utf8.Valid(raw) || !unambiguousJSON(raw) || json.Unmarshal(raw, &m) != nil || m == nil {
 		return errors.New("invalid gateway settings")
 	}
+	var disabled bool
+	if !m.read("auth_disabled", &disabled) || disabled {
+		return errDiskAuth
+	}
 	if !diskSupportedGuards(m) {
 		return errors.New("unsupported gateway access restriction")
 	}
 	next := *p
 	var ok bool
 	if next.Keys, ok = diskAPIKeys(m); !ok {
-		return errors.New("invalid gateway API key policy")
+		return errDiskAuth
 	}
 	if next.Deny, ok = diskBlacklist(m); !ok {
 		return errors.New("invalid gateway IP policy")
@@ -66,18 +72,24 @@ func diskSettings(raw []byte, p *deepPolicy) error {
 // and the SQLite guard owns daily counters; neither is a per-key quota.
 func diskSupportedGuards(m diskFields) bool {
 	var limits diskFields
-	var authDisabled bool
-	if !m.read("auth_disabled", &authDisabled) || authDisabled || !m.read("limits", &limits) {
+	if !m.read("limits", &limits) {
 		return false
 	}
+	compact := strings.NewReplacer("_", "", "-", "", " ", "")
 	for name := range m {
 		switch name {
-		case "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "chat_concurrency", "limits",
+		case "launcher_key", "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "chat_concurrency", "limits",
 			"daily_token_limit", "daily_credit_limit", "model_daily_token_limit", "reserve_credits",
 			"enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt":
 			continue
 		}
 		n := strings.ToLower(strings.TrimSpace(name))
+		// Reject alternate spellings before an unrecognized key list or
+		// revocation could be mistaken for an environment-only installation.
+		switch compact.Replace(n) {
+		case "apikey", "apikeys", "apikeyset", "launcherkey", "authdisabled":
+			return false
+		}
 		if n != name {
 			switch n {
 			case "limits", "enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt", "account_max_concurrent", "chat_concurrency", "reserve_credits":

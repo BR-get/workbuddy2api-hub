@@ -22,6 +22,7 @@ import (
 // The inference listener and the ledger are never handed off to the worker.
 // Publish a fresh, immutable reverse proxy only after the private handshake.
 type managedPanel struct {
+	switchPython                  atomic.Bool
 	python, root, accounts, usage string
 	watcher                       *diskWatcher
 	peer                          atomic.Pointer[gateway]

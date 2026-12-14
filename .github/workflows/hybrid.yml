@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -36,6 +37,7 @@ jobs:
       - name: Run isolated hybrid tests
         run: python -m unittest discover -s tests/hybrid -p 'test_*.py' -v
       - run: python tests/hybrid/faults.py -v
+      - run: python tests/hybrid/check_upgrade_261.py
       - name: Check out the frozen v2.6.1 baseline
         id: baseline
         uses: actions/checkout@v4
@@ -84,7 +86,7 @@ jobs:
           trap 'cleanup; docker volume rm "$accounts" "$usage" >/dev/null' EXIT
           for engine in python go python; do
             options=()
-            if [[ "$engine" == python ]]; then options+=(-e WB_GATEWAY_ENGINE=python); fi
+            options+=(-e WB_GATEWAY_ENGINE="$engine")
             cid=$(docker run -d --network none --health-interval 2s \
               -v "$accounts:/app/accounts" -v "$usage:/app/usage" --tmpfs /app/subbridge-data \
               -e PORT=18080 -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 \
@@ -134,3 +136,49 @@ jobs:
             cleanup
             cid=
           done
+      - name: Verify Compose image selection without pulling
+        run: |
+          set -euo pipefail
+          [[ "$(WB_IMAGE='' docker compose -f docker-compose.yml config --images)" == ghcr.io/niyouqianma/workbuddy2api-hub:latest ]]
+          [[ "$(WB_IMAGE=wb-hybrid:test docker compose -f docker-compose.yml config --images)" == wb-hybrid:test ]]
+          # A new bind mount would hide an existing anonymous subscription volume.
+          for spec in docker-compose.yml docker-compose.build.yml; do
+            docker compose -f "$spec" config --format json | python -c '
+          import json,sys
+          service = json.load(sys.stdin)["services"]["wb-proxy"]
+          assert not service["environment"].get("WB_GATEWAY_ENGINE")
+          assert {v["target"] for v in service["volumes"]} == {"/app/accounts", "/app/usage"}
+          '
+          done
+      - name: Exercise legacy volumes, keep Python, upgrade to Go and restart offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=tests/hybrid/check_docker_upgrade.py
+          for storage in jsonl sqlite; do (
+            echo "Testing legacy $storage volumes"
+            volumes=()
+            cid=
+            cleanup() {
+              if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null; fi
+              if (( ${#volumes[@]} )); then docker volume rm "${volumes[@]}" >/dev/null; fi
+            }
+            trap cleanup EXIT
+            opts=(--network none --pull=never -e PORT=18080 -e WB_DOCKER_FIXTURE=isolated-ci
+                  -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 -e WB_CREDITS_WARM_START=0)
+            for dir in accounts usage subbridge-data; do
+              volume=$(docker volume create)
+              volumes+=("$volume")
+              opts+=(-v "$volume:/app/$dir")
+            done
+            docker run --rm -i "${opts[@]}" wb-hybrid:test python - seed "$storage" < "$fixture"
+            for stage in keep upgrade restart; do
+              echo "$storage: $stage"
+              cid=$(docker run -d "${opts[@]}" wb-hybrid:test)
+              docker exec -i "$cid" python - "$stage" "$storage" < "$fixture"
+              docker stop -t 45 "$cid" >/dev/null
+              [[ $(docker inspect -f '{{.State.ExitCode}}' "$cid") == 0 ]]
+              docker rm -v "$cid" >/dev/null
+              cid=
+            done
+          ); done

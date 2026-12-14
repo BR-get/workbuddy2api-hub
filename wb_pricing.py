@@ -2679,6 +2679,8 @@ class PriceRefresher(threading.Thread):
                 self.last_error = str(exc)
                 self.log("抓取失败，继续用上一版价格：%s" % exc)
                 return False, str(exc)
+            if self._stop_event.is_set() or not pricing_enabled():
+                return False, "pricing refresh stopped"
             extra_ids = self.live_ids()
             previous = (load_pricing().get("models") or {})
             doc, unpriced, overridden = build_snapshot(or_models, previous, extra_ids)
@@ -2686,6 +2688,8 @@ class PriceRefresher(threading.Thread):
                 self.last_error = "抓到了模型列表，但一个都没匹配上"
                 self.log(self.last_error)
                 return False, self.last_error
+            if self._stop_event.is_set() or not pricing_enabled():
+                return False, "pricing refresh stopped"
             stamp = time.time()
             added, _changed, assignment = record_policies(doc, at=stamp)
             # The on-demand path reads this index; published only after the
@@ -2776,6 +2780,8 @@ class PriceRefresher(threading.Thread):
                     except Exception as exc:
                         self.log("首次抓取异常：%s" % exc)
             self.next_run = time.time() + seconds
+            if self._stop_event.is_set():
+                return
             if self._wake.wait(seconds):
                 self._wake.clear()
                 continue

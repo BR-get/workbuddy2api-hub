@@ -110,7 +110,14 @@ def keepalive_due(expires_at, now=None, lead=None, confirmed_401=False):
     return (exp - now) < lead
 
 
+class _SchedulerStopped(Exception):
+    """Interrupt a managed task between upstream operations."""
+
+
 class Scheduler:
+    # Legacy callers may build a cycle-only instance without running __init__.
+    _managed = False
+
     def __init__(self, pool):
         self.pool = pool
         # 默认排程对齐 Sliverkiss/workbuddy2api (CST 24小时制)；实际值从
@@ -148,7 +155,11 @@ class Scheduler:
         # 每日活跃总开关关闭的提示每次关闭只打一条日志，避免每个时段刷屏。
         self._daily_activity_notice = False
         self.all_hours = sorted(list(set(self.checkin_hours + self.travel_hours + self.keepalive_hours + self.cat_hours)))
+        self._managed = os.environ.get("WB_GO_PARENT") == "1"
+        self._lifecycle = threading.Lock()
         self.enabled = True
+        if self._managed and getattr(pool, "dir", ""):
+            self.enabled = wb_settings.load(pool.dir).get("scheduler_enabled", True) is True
         self._stop_event = threading.Event()
         self._thread = None
         self._probe_thread = None
@@ -189,22 +200,58 @@ class Scheduler:
             pass
 
     def start(self):
-        if self._thread and self._thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._run_loop, daemon=True)
-        self._thread.start()
+        with self._lifecycle:
+            if self._thread and self._thread.is_alive():
+                if self._managed and self._stop_event.is_set():
+                    self._restart = True
+                return
+            self._restart = False
+            self._stop_event.clear()
+            self._thread = threading.Thread(target=self._run, name="scheduler", daemon=True)
+            self._thread.start()
         self.log("后台定时调度器已启动")
 
+    def _run(self):
+        while True:
+            try:
+                self._run_loop()
+            except _SchedulerStopped:
+                pass
+            with self._lifecycle:
+                if not self._restart:
+                    self._thread = None
+                    return
+                self._restart = False
+                self._stop_event.clear()
+
+    def is_alive(self):
+        thread = self._thread
+        return bool(thread and thread.is_alive())
+
+    def join(self, timeout=None):
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _pause(self, seconds):
+        if not self._managed:
+            time.sleep(seconds)
+        elif self._stop_event.wait(seconds):
+            raise _SchedulerStopped()
+
     def stop(self):
-        self._stop_event.set()
+        with self._lifecycle:
+            self._restart = False
+            self._stop_event.set()
         self.log("后台定时调度器已暂停")
 
     def _run_loop(self):
         # 启动后先休眠 10 秒等待主服务就绪，然后执行初次检查
-        time.sleep(10)
+        if self._stop_event.wait(10):
+            return
         try:
-            self._execute_cycle("启动初次初始化巡检")
+            if self.enabled:
+                self._execute_cycle("启动初次初始化巡检")
         except Exception as exc:
             self.log(f"初次巡检异常: {exc}")
         # 进程停过一段时间的话，重置时刻可能已经过去：启动就补一次窗口探针，
@@ -212,16 +259,19 @@ class Scheduler:
         self._run_window_probes()
 
         while not self._stop_event.is_set():
+            if self._managed and not self.enabled:
+                self._stop_event.wait(1)
+                continue
             self._reload_schedule()
             self._calc_next_fire()
-            if (self.enabled
+            if (self.enabled and not self._managed
                     and time.time() - self._last_codearts_keepalive >= 1800):
                 self._last_codearts_keepalive = time.time()
                 try:
                     self._run_codearts_keepalive(True)
                 except Exception as exc:
                     self.log(f"CodeArts 定时保活异常: {exc}")
-            if (self.enabled
+            if (self.enabled and not self._managed
                     and time.time() - self._last_raccoon_keepalive >= 3600):
                 self._last_raccoon_keepalive = time.time()
                 try:
@@ -242,7 +292,8 @@ class Scheduler:
                         self._execute_cycle(reason, daily_chat_only=True)
                     except Exception as exc:
                         self.log(f"网页活跃排程执行异常: {exc}")
-                    time.sleep(35)
+                    if self._stop_event.wait(35):
+                        return
                 # 到达设定的错峰触发分钟（默认 jitter=0 即整点 0 分）
                 day_key = time.strftime("%Y-%m-%d", now)
                 target_min = self._hour_trigger_minute(day_key, cur_hour)
@@ -253,7 +304,8 @@ class Scheduler:
                         self._execute_cycle(reason)
                     except Exception as exc:
                         self.log(f"排程执行异常: {exc}")
-                    time.sleep(65) # 避开当前这一分钟重复触发
+                    if self._stop_event.wait(65):
+                        return
                 try:
                     self._execute_cn_rewards(time.time())
                 except Exception as exc:
@@ -272,6 +324,9 @@ class Scheduler:
         一次探针最长可能等上游几十秒，跑在巡检循环里会把整点排程的节奏带偏；
         wb_window_probe 自带防重入锁，重叠启动是无害的。
         """
+        # In autonomous mode Go owns model windows and quota state.
+        if self._managed or self._stop_event.is_set():
+            return
         if self._probe_thread and self._probe_thread.is_alive():
             return
         self._probe_thread = threading.Thread(target=self._probe_worker, daemon=True)
@@ -290,6 +345,8 @@ class Scheduler:
         一次查询要等上游几十秒，塞进巡检循环会把整点排程的节奏带偏；
         wb_quota_scan 自带防重入锁，重叠启动是无害的。
         """
+        if self._managed or self._stop_event.is_set():
+            return
         if self._scan_thread and self._scan_thread.is_alive():
             return
         self._scan_thread = threading.Thread(target=self._scan_worker, daemon=True)
@@ -309,6 +366,8 @@ class Scheduler:
         往后推 30 秒，所以这里按最近的窗口到期时间收敛等待。
         """
         wait = 30.0
+        if self._managed:
+            return wait
         try:
             import wb_window_probe
             accounts_dir = getattr(self.pool, "dir", "") or ""
@@ -514,6 +573,8 @@ class Scheduler:
             return
         try:
             self._run_cycle(trigger_reason, force, daily_chat_only)
+        except _SchedulerStopped:
+            return
         finally:
             self._run_lock.release()
 
@@ -537,7 +598,7 @@ class Scheduler:
         run_claim = "claim" in cn_rewards
         codearts_checkin = regular and (force or cycle_hour in self.codearts_checkin_hours)
         raccoon_checkin = regular and (force or cycle_hour in self.raccoon_checkin_hours)
-        run_keepalive = regular and (force or cycle_hour in self.keepalive_hours)
+        run_keepalive = not self._managed and regular and (force or cycle_hour in self.keepalive_hours)
         run_cat = regular and (force or cycle_hour in self.cat_hours)
         if not self.pool:
             self.log("账号池不可用，跳过本次巡检")
@@ -583,10 +644,19 @@ class Scheduler:
                 # 账号间随机错峰防并发风控（默认 3~8 秒浮动延时，仅在相邻真实上游动作间触发）
                 delay = self._checkin_delay()
                 if delay > 0:
-                    time.sleep(delay)
+                    self._pause(delay)
             return True
 
         for acc in accounts:
+            if self._managed:
+                if self._stop_event.is_set() or (not force and not self.enabled):
+                    return False
+                if not acc.task_active():
+                    continue
+                sync = getattr(acc, "sync_managed_credential", None)
+                if sync and not sync():
+                    self.log("跳过正在更新或失效的账号凭据")
+                    continue
             acct_touched = False
             uid8 = acc.uid[:8] if acc.uid else "?"
             # 上游账号级封禁（403 / code 11140）中的账号一律跳过：无人值守
@@ -653,14 +723,14 @@ class Scheduler:
                                     "HTTP 429", "timeout", "超时")):
                                 self.log(f"账号 [{uid8}] 签到首次未成功（{err_text[:60]}），"
                                          f"5~10s 后重试一次")
-                                time.sleep(random.uniform(5.0, 10.0))
+                                self._pause(random.uniform(5.0, 10.0))
                                 res = acc.checkin(trigger="scheduler")
                         if res.get("ok"):
                             checkin_count += 1
                             self.log(f"✓ 账号 [{uid8}] 自动签到成功: {res.get('msg')}")
                         else:
                             self.log(f"! 账号 [{uid8}] 自动签到未成功: {res.get('error') or res.get('msg')}")
-                        time.sleep(1.0)
+                        self._pause(1.0)
 
                     if acc.can_report_activity():
                         self.log(f"检测到国内版账号 [{uid8}] 今日尚未活跃上报，执行对话活跃上报...")
@@ -671,7 +741,7 @@ class Scheduler:
                             self.log(f"✓ 账号 [{uid8}] {res.get('msg')}")
                         else:
                             self.log(f"! 账号 [{uid8}] 对话活跃上报失败: {res.get('error') or res.get('msg')}")
-                        time.sleep(1.0)
+                        self._pause(1.0)
 
                 if run_claim:
                     acct_touched = _pause_if_needed(acct_touched)
@@ -694,11 +764,11 @@ class Scheduler:
                     if tr.get("action") == "claim":
                         travel_count += 1
                         self.log(f"🐱 账号 [{uid8}] 猫猫日常处理: {tr.get('msg')}")
-                        time.sleep(1.0)
+                        self._pause(1.0)
                         bo = wb_tasks.do_buddy_open(acc)
                         if bo.get("action") == "open":
                             self.log(f"🎁 账号 [{uid8}] {bo.get('msg')}")
-                            time.sleep(1.0)
+                            self._pause(1.0)
                         tr2 = do_cat_travel(acc)
                         if "travel" in cn_rewards and tr2.get("action") in ("depart", "traveling"):
                             pending.add(acc.uid)
@@ -711,15 +781,15 @@ class Scheduler:
                         bo = wb_tasks.do_buddy_open(acc)
                         if bo.get("action") == "open":
                             self.log(f"🎁 账号 [{uid8}] {bo.get('msg')}")
-                            time.sleep(1.0)
-                    time.sleep(1.0)
+                            self._pause(1.0)
+                    self._pause(1.0)
 
                     # 连登管家闭环（补签保连登 -> 礼包/补偿 -> 连登兑换 -> 自动抽奖）
                     bonus = wb_tasks.run_streak_bonus(acc)
                     if bonus.get("logs"):
                         for l in bonus["logs"]:
                             self.log(f"★ 账号 [{uid8}] {l}")
-                        time.sleep(1.0)
+                        self._pause(1.0)
 
                 if run_cat:
                     # 01:00 夜猫子专属任务: black_cat 只在 23:00-08:00 上报计数,
@@ -728,7 +798,7 @@ class Scheduler:
                     night = wb_tasks.run_night_growth(acc)
                     for line in night.get("logs", []):
                         self.log(f"🌙 {line}")
-                    time.sleep(1.0)
+                    self._pause(1.0)
 
             # 3. 如果是国际版账号，检查每日活跃对话 (送 30/50 积分福利)
             if acc.realm == "intl" and task_active and run_daily_chat:
@@ -741,6 +811,8 @@ class Scheduler:
         if daily_chat_targets:
             daily_chat_count = self._run_daily_chat_batch(daily_chat_targets)
 
+        if self._managed and self._stop_event.is_set():
+            return False
         codearts_checkin_count = self._run_codearts_checkin(codearts_checkin)
         codearts_keepalive_count = self._run_codearts_keepalive(run_keepalive)
         raccoon_checkin_count = self._run_raccoon_checkin(raccoon_checkin)
@@ -851,7 +923,7 @@ class Scheduler:
             if attempted > 0:
                 delay = self._checkin_delay()
                 if delay > 0:
-                    time.sleep(delay)
+                    self._pause(delay)
             attempted += 1
             try:
                 res = wb_codearts.checkin(cfg, acct.uid)
@@ -958,7 +1030,7 @@ class Scheduler:
             if attempted > 0:
                 delay = self._checkin_delay()
                 if delay > 0:
-                    time.sleep(delay)
+                    self._pause(delay)
             attempted += 1
             try:
                 res = wb_raccoon.checkin(cfg, acct.uid)
@@ -1059,7 +1131,18 @@ class Scheduler:
         worker = threading.Thread(target=work, name=f"daily-chat-{uid8}", daemon=True)
         worker.start()
         try:
-            finished = done.wait(wait) if wait else done.wait()
+            if self._managed:
+                deadline = time.monotonic() + wait if wait else None
+                while not done.is_set():
+                    if self._stop_event.is_set():
+                        return False
+                    left = deadline - time.monotonic() if deadline is not None else 0.2
+                    if left <= 0:
+                        break
+                    done.wait(min(0.2, left))
+                finished = done.is_set()
+            else:
+                finished = done.wait(wait) if wait else done.wait()
             if not finished:
                 reclaimed = 0
                 try:
@@ -1129,7 +1212,7 @@ class Scheduler:
                     break
                 if self._run_one_daily_chat(acc):
                     count += 1
-                time.sleep(1.5)
+                self._pause(1.5)
             return count
         from concurrent.futures import (ThreadPoolExecutor, as_completed,
                                         TimeoutError as FutureTimeout)
@@ -1169,7 +1252,9 @@ class Scheduler:
         return count
 
     def _delayed_daily_chat(self, acc, delay):
-        if delay:
+        if self._managed and self._stop_event.wait(delay):
+            return False
+        if delay and not self._managed:
             time.sleep(delay)
         return self._run_one_daily_chat(acc)
 

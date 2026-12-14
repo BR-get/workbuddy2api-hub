@@ -3,6 +3,7 @@
 The proxy supplies live application state explicitly; this module never imports the launcher.
 """
 
+import os
 import re
 import threading
 
@@ -22,6 +23,7 @@ import wb_webprompts
 def panel_options(app):
     """Return the non-key fields of the settings response."""
     return {
+        "gateway_wizard": os.environ.get("WB_WIZARD_ENABLED") == "1",
         "limits": wb_settings.limits_snapshot(app.ACCOUNTS_DIR),
         "reserve_credits": wb_settings.reserve_credits(app.ACCOUNTS_DIR),
         "daily_token_limit": wb_settings.daily_token_limit(app.ACCOUNTS_DIR),

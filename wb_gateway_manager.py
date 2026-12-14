@@ -38,6 +38,7 @@ class Manager:
         self.state = "starting"
         self.reason = ""
         self.switch = False
+        self.wizard_ready = False
         self.listener = None
         self.running = "python"
         self.routes = []
@@ -100,9 +101,17 @@ class Manager:
                       fallback=self.fallback(), fallback_override="WB_GATEWAY_FALLBACK_PYTHON" in os.environ,
                       runtime=runtime, ledger=counts, live=wb_chat_scheduling.live(self.p, runtime),
                       processes=self.stats.sample(child))
+        if os.environ.get("WB_UPGRADE_LAUNCH") == "1":
+            import wb_upgrade
+            upgrade = wb_upgrade.status(self.directory, self.p.USAGE_DIR)
+            if upgrade is not None:
+                status["upgrade"] = upgrade
         return status
 
     def configure(self, payload):
+        # The unified launcher owns the next engine and the ledger handoff.
+        if os.environ.get("WB_UPGRADE_LAUNCH") == "1":
+            return 409, "use_next_engine"
         if not isinstance(payload, dict) or set(payload) != {"mode", "apply", "fallback", "generation"}:
             return 400, "invalid_options"
         choice = payload["mode"]
@@ -141,10 +150,58 @@ class Manager:
                 threading.Thread(target=self.drain, name="gateway-switch", daemon=True).start()
             return 202 if payload["apply"] else 200, None
 
+    def start_wizard(self):
+        """Stop admission now; the POST itself must flush before we shut down."""
+        with self.lock:
+            if (os.environ.get("WB_UPGRADE_LAUNCH") != "1"
+                    or os.environ.get("WB_UPGRADE_MODE", "python") != "python"
+                    or os.environ.get("WB_UPGRADE_LOCKED") == "1"
+                    or os.environ.get("WB_GO_PARENT") == "1"
+                    or os.environ.get("WB_RESIDENT_WORKER") == "1"
+                    or self.running != "python" or self.state != "running"
+                    or self.listener is None or getattr(self.p, "_HYBRID_SUPERVISOR", None) is not None):
+                return False
+            self.state = "draining"
+            self.reason = ""
+            deadline = time.monotonic() + DRAIN_SECONDS
+            try:
+                threading.Thread(target=self._drain_wizard, args=(self.listener, deadline),
+                                 name="wizard-drain", daemon=True).start()
+            except RuntimeError:
+                self.state = "running"
+                return False
+            return True
+
+    def _drain_wizard(self, listener, deadline):
+        with self.lock:
+            self.lock.wait_for(lambda: self.active == 0 or self.state != "draining",
+                               timeout=max(0, deadline - time.monotonic()))
+            if self.state != "draining" or self.listener is not listener:
+                return
+            drained = self.active == 0
+            if drained:
+                self.state = "relaunching"
+                self.wizard_ready = True
+        if drained:
+            # BaseServer.shutdown waits for serve_forever on the main thread.
+            # Never hold self.lock here, or wait on the server in the POST.
+            listener.shutdown()
+            return
+        try:
+            import wb_wizard
+            wb_wizard.fail(self.directory, "busy")
+        finally:
+            with self.lock:
+                if self.state == "draining" and self.listener is listener:
+                    self.state, self.reason = "running", "drain_timeout"
+                    self.lock.notify_all()
+
     def await_exit(self):
         with self.lock:
             self.state = "stopping"
+            self.wizard_ready = False
             self.switch = False
+            self.lock.notify_all()
             return self.lock.wait_for(lambda: self.active == 0, timeout=DRAIN_SECONDS)
 
     def drain(self):
@@ -220,4 +277,14 @@ class Manager:
                     break
                 fallback = False
         finally:
+            with self.lock:
+                if not self.wizard_ready:
+                    self.state = "stopping"
+                    self.lock.notify_all()
             supervisor._close_storage(self.p)
+
+        # Keep exec out of the shutdown thread and out of finally: an ordinary
+        # exit or a failed close must never hand off a partially closed store.
+        if self.wizard_ready:
+            import wb_wizard
+            return wb_wizard.relaunch(self.args, self.directory, self.p.USAGE_DIR)

@@ -2548,6 +2548,35 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "已保存，等待 Go 同步": "Saved. Waiting for Go to sync.",
     "并发与调度设置已保存": "Concurrency and scheduling settings saved",
     "网关内核": "Gateway engine",
+    "升级检查": "Upgrade check",
+    "下次启动": "Next start",
+    "升级备份": "Upgrade backup",
+    "暂无备份": "No backup reported",
+    "回退到 Python": "Roll back to Python",
+    "切回 Go": "Switch to Go",
+    "前往用量存储": "Open usage storage",
+    "切换沿用当前账本，不会用备份覆盖历史记录。": "Switching keeps the current ledger. Backups will not overwrite your history.",
+    "已通过 Go 启动检查。": "Go startup checks passed.",
+    "请先备份，再到用量存储将旧账本转换为 SQLite。": "Back up your data, then convert the legacy ledger to SQLite in Usage storage.",
+    "未找到匹配的 Go 程序。": "No matching Go executable was found.",
+    "请检查已保存的网关设置。": "Check the saved gateway settings.",
+    "请检查 API 密钥和访问权限。": "Check API keys and access permissions.",
+    "请检查账号状态及可用额度。": "Check account availability and remaining quota.",
+    "当前供应商配置暂不支持 Go。": "Go does not support the current provider configuration.",
+    "当前媒体配置暂不支持 Go。": "Go does not support the current media configuration.",
+    "请检查调度策略和模型权限。": "Check the scheduling policy and model permissions.",
+    "请先完成数据恢复。": "Finish restoring data first.",
+    "已选择回退到 Python。": "Python rollback selected.",
+    "启动配置已指定内核。": "The startup configuration specifies the engine.",
+    "尚未完成初始配置。": "Initial setup is incomplete.",
+    "暂时无法确认 Go 启动条件。": "Go startup requirements could not be verified.",
+    "启动选择已锁定，暂时无法切回 Go。": "Startup selection is locked. Switching to Go is unavailable.",
+    "确定回退到 Python？网关会停止接收新请求，等待在途请求完成后自动重启。请先保存其他修改。": "Roll back to Python? The gateway will stop accepting new requests, drain active requests and restart automatically. Save any other edits first.",
+    "确定下次启动使用 Go？保存后需手动重启容器或启动器。": "Use Go on the next start? Restart the container or launcher manually after saving.",
+    "正在保存启动选择…": "Saving startup selection…",
+    "已保存。请手动重启容器或启动器使设置生效。": "Saved. Restart the container or launcher manually to apply the change.",
+    "正在自动回退到 Python。页面将在数秒后刷新，请重新登录。": "Rolling back to Python automatically. The page will refresh in a few seconds. Sign in again.",
+    "无法确认切换结果，请刷新检查下次启动设置。": "Unable to confirm the change. Refresh and check the next startup engine.",
     "Go 主程序": "Go main process",
     "Python 管理子进程": "Python management worker",
     "管理面板重启次数": "Panel restarts",
@@ -3988,7 +4017,18 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     // 「更新于 HH:MM:SS」是 B 版页头的动态拼接串，只有「更新」有词条会拼出「Update于」。
     '更新于': 'Updated at',
     '立即检查更新': 'Check now',
+    '账号和用量数据备份未通过校验，已取消安装': 'Account and usage backup verification failed. Installation cancelled.',
     '安装更新': 'Install update',
+    '便携包会先备份程序文件，停机后备份账号和用量数据，再安装并重启。请保持页面打开，断线后会自动重连。': 'The portable updater backs up program files, stops the gateway, backs up accounts and usage, then installs and restarts. Keep this page open to reconnect automatically.',
+    '重启后请重新登录。仅当新版包含 Go 且符合升级条件时，面板才会显示内核升级向导。': 'Sign in again after restart. The engine upgrade wizard appears only if the new release includes Go and the installation is eligible.',
+    'Docker 部署请先备份数据，再在 Compose 项目目录依次执行以下命令，完成后重新登录。': 'For Docker, back up your data, then run these commands in your Compose project directory. Sign in again when finished.',
+    '请使用 Docker Compose 更新': 'Update with Docker Compose',
+    '继续安装稳定版更新吗？': 'Install the stable update?',
+    '正在备份账号和用量数据': 'Backing up accounts and usage',
+    '连接中断，正在自动重连并核对安装结果…': 'Connection lost. Reconnecting to check the installation result…',
+    '服务已恢复，请重新登录查看安装结果。': 'Service is back. Sign in again to see the installation result.',
+    '暂时无法确认安装结果。请稍后刷新查看安装状态，勿重复安装。': 'Installation result unknown. Refresh later to check the status before trying again.',
+    '发现新版本，点击“安装更新”开始安装。': 'A new version is available. Select Install update to begin.',
     '网关检查自有 GitHub Release。发现稳定版后可手动安装；安装会短暂重启网关，账号与用量数据会保留。': 'The gateway checks its configured GitHub Releases. Stable updates can be installed manually; installation briefly restarts the gateway and preserves accounts and usage data.',
     '安装状态': 'Install status',
     '尚未开始': 'Not started',
@@ -4698,6 +4738,17 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '小浣熊禁用总览': 'Raccoon disabled overview'
   };
   var HANT_PHRASES = {
+    '账号和用量数据备份未通过校验，已取消安装': '帳號和用量資料備份未通過驗證，已取消安裝',
+    '便携包会先备份程序文件，停机后备份账号和用量数据，再安装并重启。请保持页面打开，断线后会自动重连。': '可攜版會先備份程式檔案，停機後備份帳號和用量資料，再安裝並重新啟動。請保持頁面開啟，斷線後會自動重新連線。',
+    '重启后请重新登录。仅当新版包含 Go 且符合升级条件时，面板才会显示内核升级向导。': '重新啟動後請重新登入。僅在新版包含 Go 且符合升級條件時，面板才會顯示核心升級精靈。',
+    'Docker 部署请先备份数据，再在 Compose 项目目录依次执行以下命令，完成后重新登录。': 'Docker 部署請先備份資料，再於 Compose 專案目錄依序執行下列指令，完成後重新登入。',
+    '请使用 Docker Compose 更新': '請使用 Docker Compose 更新',
+    '继续安装稳定版更新吗？': '繼續安裝穩定版更新嗎？',
+    '正在备份账号和用量数据': '正在備份帳號和用量資料',
+    '连接中断，正在自动重连并核对安装结果…': '連線中斷，正在自動重新連線並核對安裝結果…',
+    '服务已恢复，请重新登录查看安装结果。': '服務已恢復，請重新登入檢視安裝結果。',
+    '暂时无法确认安装结果。请稍后刷新查看安装状态，勿重复安装。': '暫時無法確認安裝結果。請稍後重新整理查看安裝狀態，勿重複安裝。',
+    '发现新版本，点击“安装更新”开始安装。': '發現新版本，點選「安裝更新」開始安裝。',
     "并发与调度设置": "並行與排程設定",
     "等待实时数据": "等待即時資料",
     "并发中 / 全局上限": "執行中 / 全域上限",
@@ -4729,6 +4780,35 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "并发与调度设置已保存": "並行與排程設定已儲存",
     "排队中": "排隊中",
     "网关内核": "閘道核心",
+    "升级检查": "升級檢查",
+    "下次启动": "下次啟動",
+    "升级备份": "升級備份",
+    "暂无备份": "尚無備份",
+    "回退到 Python": "回退至 Python",
+    "切回 Go": "切回 Go",
+    "前往用量存储": "前往用量儲存",
+    "切换沿用当前账本，不会用备份覆盖历史记录。": "切換時沿用目前的帳本，不會用備份覆蓋歷史紀錄。",
+    "已通过 Go 启动检查。": "已通過 Go 啟動檢查。",
+    "请先备份，再到用量存储将旧账本转换为 SQLite。": "請先備份，再到用量儲存將舊帳本轉換為 SQLite。",
+    "未找到匹配的 Go 程序。": "找不到相符的 Go 程式。",
+    "请检查已保存的网关设置。": "請檢查已儲存的閘道設定。",
+    "请检查 API 密钥和访问权限。": "請檢查 API 金鑰與存取權限。",
+    "请检查账号状态及可用额度。": "請檢查帳號狀態及可用額度。",
+    "当前供应商配置暂不支持 Go。": "目前的供應商設定暫不支援 Go。",
+    "当前媒体配置暂不支持 Go。": "目前的媒體設定暫不支援 Go。",
+    "请检查调度策略和模型权限。": "請檢查排程策略及模型權限。",
+    "请先完成数据恢复。": "請先完成資料還原。",
+    "已选择回退到 Python。": "已選擇回退至 Python。",
+    "启动配置已指定内核。": "啟動設定已指定核心。",
+    "尚未完成初始配置。": "尚未完成初始設定。",
+    "暂时无法确认 Go 启动条件。": "暫時無法確認 Go 啟動條件。",
+    "启动选择已锁定，暂时无法切回 Go。": "啟動選擇已鎖定，暫時無法切回 Go。",
+    "确定回退到 Python？网关会停止接收新请求，等待在途请求完成后自动重启。请先保存其他修改。": "確定回退至 Python？閘道將停止接收新請求，等候處理中的請求完成後自動重新啟動。請先儲存其他修改。",
+    "确定下次启动使用 Go？保存后需手动重启容器或启动器。": "確定下次啟動使用 Go？儲存後需手動重新啟動容器或啟動器。",
+    "正在保存启动选择…": "正在儲存啟動選擇…",
+    "已保存。请手动重启容器或启动器使设置生效。": "已儲存。請手動重新啟動容器或啟動器以套用設定。",
+    "正在自动回退到 Python。页面将在数秒后刷新，请重新登录。": "正在自動回退至 Python。頁面將於數秒後重新整理，請重新登入。",
+    "无法确认切换结果，请刷新检查下次启动设置。": "無法確認切換結果，請重新整理並檢查下次啟動設定。",
     "Go 主程序": "Go 主程式",
     "Python 管理子进程": "Python 管理子行程",
     "管理面板重启次数": "管理面板重啟次數",
@@ -10372,6 +10452,31 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
 #columnDialog small{display:block;color:var(--dim);margin-top:6px}
 </style>
 <style>
+#gatewayWizard {
+  box-sizing:border-box; width:min(536px,94vw); max-height:90dvh; overflow:auto;
+  padding:clamp(16px,4vw,28px); border:1px solid var(--line); border-radius:20px;
+  background:var(--panel); color:var(--fg); box-shadow:0 24px 90px #07153240;
+  line-height:1.6; overflow-wrap:anywhere; margin:auto;
+}
+#gatewayWizard::backdrop {background:#10182880;backdrop-filter:blur(4px)}
+#gatewayWizard h2 {margin:4px 0 8px;font-size:22px;line-height:1.35}
+#gatewayWizard p {margin:6px 0;color:var(--dim);font-size:14px}
+#gatewayWizard strong, #gatewayWizard #gwResult {color:var(--accent)}
+#gatewayWizard #gwResult.blocked,#gatewayWizard #gwError {color:var(--bad)}
+#gatewayWizard dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px;border-radius:14px;background:var(--panel2);margin:16px 0}
+#gatewayWizard dt {font-size:12px;color:var(--dim)}
+#gatewayWizard dd {margin:0;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+#gatewayWizard progress {width:100%;accent-color:var(--accent)}
+#gatewayWizard footer {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
+#gatewayWizard details {color:var(--dim);font-size:13px}
+#gatewayWizard summary {cursor:pointer}
+#gatewayWizard #gwBackup {font:12px/1.6 monospace;user-select:all}
+#gatewayWizard button[data-wiz="later"] {background:transparent;color:var(--dim);box-shadow:none}
+#gatewayWizard button[data-wiz="keep"] {background:var(--panel2);color:var(--fg);border:1px solid var(--line);box-shadow:none}
+#gatewayWizard button[data-wiz="keep"]:hover,#gatewayWizard button[data-wiz="later"]:hover {color:var(--accent);background:var(--panel2)}
+#gatewayWizard button,#gwReview {min-height:40px;white-space:normal}
+#gatewayWizard [hidden],#gwReview[hidden] {display:none!important}
+@media(max-width:540px){#gatewayWizard footer{flex-direction:column-reverse}}
 <!--wb-panel:kernel.css-->
 <!--wb-panel:selftest.css-->
 </style>
@@ -10568,6 +10673,30 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
     <button type="button" class="sec" onclick="chooseDataBackup(true,false)">仅按旧格式恢复</button>
     <button type="button" onclick="chooseDataBackup(true,true)">恢复并转换</button>
   </div>
+</dialog>
+<dialog id="gatewayWizard" data-no-i18n aria-labelledby="gwTitle" aria-describedby="gwInfo">
+  <strong id="gwStorage"></strong>
+  <h2 id="gwTitle" tabindex="-1"></h2>
+  <p id="gwInfo"></p>
+  <dl>
+    <div><dt data-wiz="accounts"></dt><dd id="gwAccounts"></dd></div>
+    <div><dt data-wiz="requests"></dt><dd id="gwRequests"></dd></div>
+    <div><dt>Tokens</dt><dd id="gwTokens"></dd></div>
+    <div><dt data-wiz="credit"></dt><dd id="gwCredit"></dd></div>
+  </dl>
+  <details><summary data-wiz="backup"></summary><p id="gwBackup"></p></details>
+  <p id="gwResult"></p>
+  <div id="gwProgress" hidden>
+    <progress max="100" aria-labelledby="gwPhase"></progress>
+    <p id="gwPhase" role="status"></p>
+  </div>
+  <p role="alert" id="gwError"></p>
+  <footer>
+    <button data-wiz="later" type="button"></button>
+    <button data-wiz="keep" type="button"></button>
+    <button data-wiz="start" type="button" class="primary"></button>
+    <button data-wiz="dismiss" type="button" class="primary"></button>
+  </footer>
 </dialog>
 <dialog id="usageUpgrade" aria-labelledby="usageUpgradeTitle" aria-describedby="usageUpgradeDesc usageUpgradeBackup">
   <div class="upgrade-kicker">
@@ -13631,6 +13760,7 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
 
       <section id="kernelPanel" data-cat="system" data-settings-group="kernel">
 <!--wb-panel:kernel.html-->
+<button type="button" id="gwReview" data-no-i18n hidden></button>
 <!--wb-panel:selftest.html-->
 <!--wb-panel:monitor.html-->
       </section>
@@ -13744,7 +13874,7 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
         <div class="tw-section-head">
           <div>
             <h2 class="tw-section-title">更新 <em id="setUpdateState"></em></h2>
-            <div class="tw-help">
+            <div class="tw-help" id="setUpdateDefaultHelp">
               网关检查自有 GitHub Release。发现稳定版后可手动安装；安装会短暂重启网关，账号与用量数据会保留。
             </div>
           </div>
@@ -13753,14 +13883,23 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
             <button id="setUpdateInstallBtn" class="sec" onclick="installUpdateNow(this)" disabled>安装更新</button>
           </div>
         </div>
+        <div id="setUpdatePortable" hidden class="tw-help tw-mt-1.5">
+          <div id="setUpdateBackupHelp">便携包会先备份程序文件，停机后备份账号和用量数据，再安装并重启。请保持页面打开，断线后会自动重连。</div>
+          <div id="setUpdateWizardHelp">重启后请重新登录。仅当新版包含 Go 且符合升级条件时，面板才会显示内核升级向导。</div>
+        </div>
+        <div id="setUpdateDocker" hidden class="tw-help tw-mt-1.5">
+          <div>Docker 部署请先备份数据，再在 Compose 项目目录依次执行以下命令，完成后重新登录。</div>
+          <code>docker compose pull</code><br><code>docker compose up -d</code>
+        </div>
         <table>
           <tbody>
             <tr><td>当前版本</td><td class="mono" id="setUpdateCurrent">-</td></tr>
             <tr><td>最新版本</td><td class="mono" id="setUpdateLatest">-</td></tr>
             <tr><td>上次检查</td><td class="mono" id="setUpdateLastCheck">-</td></tr>
-            <tr><td>安装状态</td><td id="setUpdateInstallStatus">尚未开始</td></tr>
+            <tr><td>安装状态</td><td role="status" aria-live="polite"><span id="setUpdateInstallStatus">尚未开始</span> <span class="mono" id="setUpdateInstallVersion"></span></td></tr>
           </tbody>
         </table>
+        <div id="setUpdateConnection" role="status" class="tw-warn-help tw-mt-1.5"></div>
         <div id="setUpdateError" class="tw-warn-help tw-mt-1.5"></div>
         <div id="setUpdateInstallHint" class="tw-help tw-mt-1.5" aria-live="polite"></div>
         <label class="tw-check-row tw-mt-3">
@@ -23866,6 +24005,7 @@ function panelSessionLost(){
   // running means each tick fails, re-opens the gate and logs another 401
   // server-side, which is how a stale tab ends up filling the log.
   PANEL_READY = false;
+  window.gatewayWizard?.reset();
   PANEL_TIMERS.forEach(t => clearInterval(t));
   PANEL_TIMERS = [];
   if(typeof stopLogPolling === 'function') stopLogPolling();
@@ -23946,6 +24086,7 @@ async function panelLogout(){
   if(window.clearUsageBoard) window.clearUsageBoard();
   try { await postJSON('/panel/logout', {}); } catch(e) {}
   PANEL_READY = false;
+  window.gatewayWizard?.reset();
   PANEL_TIMERS.forEach(t => clearInterval(t));
   PANEL_TIMERS = [];
   panelClearToken();
@@ -25586,7 +25727,8 @@ async function loadSettings(showToast, opts){
   try {
     const data = await getJSON('/settings');
     if(scheduleRevision === chatSchedule.revision) chatSchedule.load(data.chat_concurrency);
-    if(opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){
+    if(PANEL_READY) window.gatewayWizard?.configure(data.gateway_wizard === true, !!opts?.deferSecondary);
+    if(data.gateway_wizard !== true && opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){
       offerUsageUpgrade(data.usage_upgrade_bytes);
     }
     applyOutboundTlsStatus(data.outbound_tls);
@@ -28517,9 +28659,25 @@ function updateStateLabel(data){
 const INSTALL_BUSY_STATES = ['queued','downloading','verifying','backing_up','stopping',
   'applying','restoring','restarting','checking','rolling_back'];
 let LAST_INSTALL_STATE = 'idle';
+let updateInstalling = false;
+function updateConnection(message){
+  const node = document.getElementById('setUpdateConnection');
+  if(node) node.textContent = message;
+}
+function updateDeployment(data){
+  const docker = data.docker_upgrade === true;
+  const portable = !docker && data.portable_upgrade === true;
+  for(const [id,visible] of [['setUpdateDefaultHelp',!docker && !portable],
+                             ['setUpdatePortable',portable],['setUpdateDocker',docker]]){
+    const node = document.getElementById(id);
+    if(node) node.hidden = !visible;
+  }
+  return docker;
+}
 
 function applyUpdateStatus(data){
   data = data || {};
+  const docker = updateDeployment(data);
   const failure = updateCheckFailure(data);
   const set = (id, value) => { const el = document.getElementById(id); if(el) el.textContent = value || '-'; };
   set('setUpdateCurrent', data.current_version);
@@ -28551,20 +28709,26 @@ function applyUpdateStatus(data){
   const installStatus = document.getElementById('setUpdateInstallStatus');
   if(installStatus){
     const label = installLabels[installState] || '更新状态暂时无法读取';
-    installStatus.textContent = label;
+    installStatus.textContent = installState === 'backing_up' &&
+      installation.message === '正在备份账号和用量数据' ? installation.message : label;
+    installStatus.style.color = ['failed','rolled_back'].includes(installState) ? 'var(--bad)'
+      : installState === 'succeeded' ? 'var(--accent2)' : '';
+    const version = document.getElementById('setUpdateInstallVersion');
+    if(version) version.textContent = installation.version || '';
+    if(['succeeded','failed','rolled_back','restored'].includes(installState)) updateConnection('');
   }
-  if(err && !failure && (installState === 'failed' || installState === 'rolled_back')){
+  if(err && (installState === 'failed' || installState === 'rolled_back')){
     const prefix = installState === 'rolled_back' ? '更新已回滚：' : '更新失败：';
-    err.textContent = prefix + String(installation.message || '');
+    err.textContent = [err.textContent, prefix + String(installation.message || '')].filter(Boolean).join(' · ');
   }
   const install = document.getElementById('setUpdateInstallBtn');
   if(install){
-    const busy = INSTALL_BUSY_STATES.includes(installState);
-    const canInstall = data.install_enabled === true && data.update_available === true
+    const busy = updateInstalling || INSTALL_BUSY_STATES.includes(installState);
+    const canInstall = !docker && data.install_enabled === true && data.update_available === true
       && !!data.latest_tag && !!data.release_url && !data.checking && !busy
       && installState !== 'unavailable';
     install.disabled = !canInstall;
-    install.title = !data.install_enabled ? '更新服务未安装'
+    install.title = docker ? '请使用 Docker Compose 更新' : !data.install_enabled ? '更新服务未安装'
       : busy ? '已有更新任务正在运行'
       : data.checking ? '正在检查更新，请稍候'
       : !data.update_available ? '当前没有可安装的新版本'
@@ -28703,8 +28867,19 @@ async function chooseDataBackup(confirmRestore, convert){
 
 async function loadUpdateStatus(){
   try {
-    applyUpdateStatus(await getJSON('/updates'));
+    const data = await getJSON('/updates');
+    applyUpdateStatus(data);
+    // A restarted portable gateway may require a fresh login before the
+    // updater has finished its health check. Resume reads only, never POST.
+    if(!updateInstalling && pendingPortableInstall() && !showInstallResult(data, false)){
+      await resumePortableInstall();
+    }
   } catch(e) {
+    if(e.message !== 'unauthorized' && !updateInstalling && pendingPortableInstall()){
+      updateConnection('连接中断，正在自动重连并核对安装结果…');
+      await resumePortableInstall();
+      return;
+    }
     // 读不到更新状态不该影响设置页的其它区块，也不该谎报「已是最新」。
     const state = document.getElementById('setUpdateState');
     if(state){ state.textContent = '(读取失败)'; state.style.color = 'var(--warn)'; }
@@ -28726,56 +28901,113 @@ async function checkUpdateNow(btn){
   }
 }
 
-async function installUpdateNow(btn){
+async function resumePortableInstall(){
+  updateInstalling = true;
+  const btn = document.getElementById('setUpdateInstallBtn');
   if(btn) btn.disabled = true;
+  let result;
+  try { result = await pollUpdateInstall(false); }
+  finally {
+    updateInstalling = false;
+    if(result) applyUpdateStatus(result);
+  }
+}
+function pendingPortableInstall(){
+  try { return sessionStorage.getItem('wbPortableInstall') || ''; } catch { return ''; }
+}
+function rememberPortableInstall(version){
   try {
-    const current = await getJSON('/updates');
+    if(version) sessionStorage.setItem('wbPortableInstall', String(version).replace(/^v/, ''));
+    else sessionStorage.removeItem('wbPortableInstall');
+  } catch {}
+}
+function showInstallResult(data, refresh){
+  const installation = data.installation || {};
+  const target = pendingPortableInstall();
+  if(target && installation.version && installation.version !== target) return false;
+  const state = installation.state;
+  if(!['succeeded','failed','rolled_back'].includes(state)) return false;
+  rememberPortableInstall('');
+  updateConnection('');
+  if(state === 'succeeded'){
+    toast(refresh ? '更新已完成，正在刷新页面' : '更新完成', 'ok');
+    if(refresh) setTimeout(() => window.location.reload(), 1200);
+  } else {
+    toast((state === 'rolled_back' ? '更新已回滚：' : '更新失败：') + (installation.message || ''), 'bad');
+  }
+  return true;
+}
+
+async function installUpdateNow(btn){
+  if(updateInstalling) return;
+  updateInstalling = true;
+  if(btn) btn.disabled = true;
+  let current;
+  try {
+    current = await getJSON('/updates');
     applyUpdateStatus(current);
+    if(current.docker_upgrade === true){
+      toast('请使用 Docker Compose 更新', 'warn');
+      return;
+    }
     if(current.install_enabled !== true){
       toast('安装更新服务尚未配置', 'bad');
       return;
     }
+    if(INSTALL_BUSY_STATES.includes(LAST_INSTALL_STATE) || current.checking) return;
     if(!current.update_available || !current.latest_tag || !current.release_url){
       toast('请先点击立即检查更新', 'warn');
       return;
     }
-    if(btn) btn.disabled = true;
-    if(!confirm('安装更新会短暂重启网关。账号与用量数据会保留。继续吗？')) return;
-    const accepted = await postJSON('/updates/install', {});
+    const portable = current.portable_upgrade === true;
+    const prompt = portable ? [
+      document.getElementById('setUpdateBackupHelp').textContent,
+      document.getElementById('setUpdateWizardHelp').textContent,
+      '继续安装稳定版更新吗？'
+    ].join('\n\n') : '安装更新会短暂重启网关。账号与用量数据会保留。继续吗？';
+    if(!confirm(prompt)) return;
+    let accepted;
+    try {
+      accepted = await postJSON('/updates/install', {});
+    } catch(e) {
+      // The updater may have stopped the gateway before the reply arrived.
+      if(!portable || !(e instanceof TypeError)) throw e;
+      updateConnection('连接中断，正在自动重连并核对安装结果…');
+    }
     if(accepted && accepted.ok === false) throw new Error(accepted.msg || '提交更新任务失败');
-    toast('已开始安装更新', 'ok');
-    await pollUpdateInstall();
+    if(portable) rememberPortableInstall(current.latest_version || current.latest_tag);
+    if(accepted) toast('已开始安装更新', 'ok');
+    current = await pollUpdateInstall(true);
   } catch(e) {
+    if(!current && btn && e.message !== 'unauthorized') btn.disabled = false;
     toast('安装更新失败: ' + e.message, 'bad');
-    loadUpdateStatus();
   } finally {
-    if(btn) btn.disabled = false;
-    loadUpdateStatus();
+    updateInstalling = false;
+    if(current) applyUpdateStatus(current);
   }
 }
 
-async function pollUpdateInstall(){
+async function pollUpdateInstall(refresh=true){
   for(let i = 0; i < 120; i++){
     await new Promise(resolve => setTimeout(resolve, 2000));
     try {
       const data = await getJSON('/updates');
+      updateConnection('');
       applyUpdateStatus(data);
-      const state = String((data.installation || {}).state || '');
-      if(state === 'succeeded'){
-        toast('更新已完成，正在刷新页面', 'ok');
-        setTimeout(() => window.location.reload(), 1200);
-        return;
-      }
-      if(state === 'failed' || state === 'rolled_back'){
-        const detail = (data.installation || {}).message || '';
-        toast((state === 'rolled_back' ? '更新已回滚：' : '更新失败：') + detail, 'bad');
-        return;
-      }
+      if(showInstallResult(data, refresh)) return data;
     } catch(e) {
-      // The gateway briefly stops while the root updater replaces its files.
+      if(e.message === 'unauthorized'){
+        updateConnection('服务已恢复，请重新登录查看安装结果。');
+        if(refresh && pendingPortableInstall()) window.location.reload();
+        return;
+      }
+      updateConnection('连接中断，正在自动重连并核对安装结果…');
     }
   }
-  toast('更新仍在执行，请稍后刷新', 'warn');
+  rememberPortableInstall('');
+  const message = '暂时无法确认安装结果。请稍后刷新查看安装状态，勿重复安装。';
+  updateConnection(message);
+  toast(message, 'warn');
 }
 
 async function saveUpdateCheckEnabled(btn){

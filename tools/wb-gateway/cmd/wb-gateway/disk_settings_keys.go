@@ -124,29 +124,32 @@ func diskKey(row diskFields) (dispatch.Key, bool) {
 func diskAPIKeys(m diskFields) ([]dispatch.Key, bool) {
 	var rows []diskFields
 	if _, present := m["api_keys"]; !present {
-		var set bool
-		var secret string
-		if _, legacy := m["api_key_set"]; !legacy && m["launcher_key"] != nil {
+		// A managed legacy key has the same precedence as a configured
+		// list. A malformed or incomplete legacy record is never permission
+		// to fall back to a launcher key.
+		id, secret := "launcher", ""
+		if m["api_key_set"] != nil || m["api_key"] != nil {
+			var set bool
+			if !m.read("api_key_set", &set) || !set || !m.read("api_key", &secret) {
+				return nil, false
+			}
+			id = "legacy"
+		} else {
 			if !m.read("launcher_key", &secret) {
 				return nil, false
 			}
 			if override := os.Getenv("API_KEY"); override != "" {
 				secret = override
 			}
-			secret = strings.TrimSpace(secret)
-			if secret == "" || strings.ContainsAny(secret, "\x00\r\n") {
-				return nil, false
-			}
-			return []dispatch.Key{{ID: "launcher", Secret: secret, Enabled: true}}, true
 		}
-		if !m.read("api_key_set", &set) || !set || !m.read("api_key", &secret) {
+		if strings.ContainsAny(secret, "\x00\r\n") {
 			return nil, false
 		}
 		secret = strings.TrimSpace(secret)
-		if secret == "" || strings.ContainsAny(secret, "\x00\r\n") {
+		if secret == "" {
 			return nil, false
 		}
-		return []dispatch.Key{{ID: "legacy", Secret: secret, Enabled: true}}, true
+		return []dispatch.Key{{ID: id, Secret: secret, Enabled: true}}, true
 	}
 	if !m.read("api_keys", &rows) {
 		return nil, false

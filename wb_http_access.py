@@ -440,6 +440,8 @@ def auth_required():
     """Whether /v1 calls must present a key at all."""
     if wb_settings.auth_disabled(app.ACCOUNTS_DIR):
         return False
+    if os.environ.get("WB_UPGRADE_LAUNCH") == "1":
+        return True  # An empty or revoked key set must stay closed after rollback.
     if any(entry.get("enabled") for entry in app.configured_keys()):
         return True
     return bool(app.API_KEY)
@@ -452,6 +454,10 @@ def identify_key(supplied):
     keep working after the panel was locked down.
     """
     extra = () if app.configured_keys() else (app.API_KEY,)
+    if os.environ.get("WB_UPGRADE_LAUNCH") == "1":
+        cfg = wb_settings.load(app.ACCOUNTS_DIR)
+        if "api_keys" in cfg or "api_key_set" in cfg or "api_key" in cfg:
+            extra = ()
     return wb_settings.match_api_key(app.ACCOUNTS_DIR, supplied, extra_keys=extra)
 
 

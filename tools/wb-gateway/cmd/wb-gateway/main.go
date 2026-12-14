@@ -157,6 +157,14 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/probe" && g.deep != nil:
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second))
 		g.probe(w, r)
+	case r.Method == "POST" && g.panel != nil && r.URL.Path == "/switch-python":
+		if os.Getenv("WB_UPGRADE_LAUNCH") != "1" || os.Getenv("WB_UPGRADE_LOCKED") != "0" || os.Getenv("WB_UPGRADE_MODE") != "go" || !g.panel.switchPython.CompareAndSwap(false, true) {
+			w.WriteHeader(409)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "epoch": g.cfg.Epoch})
+		// Let the authenticated action return before draining the public listener.
+		time.AfterFunc(700*time.Millisecond, func() { g.beginDrain(0) })
 	case r.Method == "POST" && g.panel != nil && (r.URL.Path == "/reload" || r.URL.Path == "/restart-panel"):
 		if r.URL.Path == "/reload" {
 			g.panel.watcher.mu.Lock()
@@ -377,6 +385,13 @@ func main() {
 		start = standalone
 	}
 	if err := start(ctx, os.Stdin); err != nil {
+		if sw, ok := err.(*pythonSwitch); ok {
+			stop()
+			if err := replaceLauncher(sw.args); err != nil {
+				log.Fatal("cannot restart upgrade launcher")
+			}
+			return
+		}
 		log.Fatal(err)
 	}
 }

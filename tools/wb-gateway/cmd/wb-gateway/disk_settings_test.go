@@ -11,6 +11,7 @@ import (
 
 func diskSettingsEnv(t *testing.T) {
 	t.Helper()
+	t.Setenv("API_KEY", "")
 	for _, name := range []string{"WB_MAX_CONCURRENT_CHAT", "WB_CHAT_SLOT_WAIT", "WB_ENABLE_ANTHROPIC_MESSAGES", "WB_PROXY_DEFAULT_REALM"} {
 		t.Setenv(name, "")
 	}

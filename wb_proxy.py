@@ -755,6 +755,42 @@ class GatewayServer(ThreadingHTTPServer):
     类属性——实例化之后再改就晚了。
     """
     request_queue_size = 128
+    _background = None
+
+    def service_actions(self):
+        # The private listener starts before Peer.attach authenticates Go. Wait
+        # for Manager.attach before allowing even the first pricing lookup.
+        if (getattr(self, "managed_panel", False) and self._background is None
+                and _GATEWAY_MANAGER is not None and _GATEWAY_MANAGER.listener is self
+                and _GATEWAY_MANAGER.state == "running" and _HYBRID_CONTROL is not None
+                and _HYBRID_CONTROL.managed_panel):
+            self._background = (SCHEDULER, CREDITS_REFRESHER, PRICING)
+            try:
+                for job in self._background:
+                    job.start()
+            except Exception:
+                self._stop_background()
+                raise
+
+    def _stop_background(self):
+        jobs = self._background
+        self._background = None
+        if not jobs:
+            return
+        for job in jobs:
+            job.stop()
+        # The parent grants a short grace period. Signal all jobs first so
+        # an in-progress network call cannot prevent the other loops exiting.
+        deadline = time.monotonic() + 2
+        for job in jobs:
+            if job.is_alive():
+                job.join(max(0, deadline - time.monotonic()))
+
+    def server_close(self):
+        try:
+            self._stop_background()
+        finally:
+            super().server_close()
 
 
 def _serve_forever(args):
@@ -768,6 +804,21 @@ def _serve_forever(args):
         return _GATEWAY_MANAGER.serve()
     finally:
         _GATEWAY_MANAGER = None
+
+
+def _stop_wizard_writers():
+    """Quiesce auxiliary writers before the launcher takes the data directories."""
+    jobs = [job for job in (SCHEDULER, CREDITS_REFRESHER, PRICING, UPDATES)
+            if job is not None]
+    for job in jobs:
+        job.stop()
+    deadline = time.monotonic() + 2
+    for job in jobs:
+        if job.is_alive():
+            job.join(max(0, deadline - time.monotonic()))
+    if LOG_STORE is not None:
+        LOG_STORE.close()
+    _stop_log_writer()
 
 
 def _serve_forever_python(args):
@@ -823,10 +874,15 @@ def _serve_forever_python(args):
         if _GATEWAY_MANAGER is None:
             import wb_gateway_supervisor
             wb_gateway_supervisor._close_storage(sys.modules[__name__])
-        try:
+        if getattr(_GATEWAY_MANAGER, "wizard_ready", False) is True:
+            # Do not suppress a failed close and then exec the converter.
             server.server_close()
-        except Exception:
-            pass
+            _stop_wizard_writers()
+        else:
+            try:
+                server.server_close()
+            except Exception:
+                pass
 
 
 _management_runtime = sys.modules[__name__]

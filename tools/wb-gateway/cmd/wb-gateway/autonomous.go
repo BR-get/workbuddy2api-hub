@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -120,25 +121,53 @@ func scanRevision(dir string, cache map[string]diskEntry) ([32]byte, error) {
 	return rev, nil
 }
 
-func readDiskPolicy(dir string) (*deepPolicy, error) {
+// A preflight checks the same source files and admission rules, but does
+// not install the policy. capture writes the runtime cache and must only
+// run for a live gateway.
+func readDiskPolicy(dir string, mode ...diskReadMode) (*deepPolicy, error) {
+	if !localDirectory(dir) {
+		return nil, diskCheckFailure("accounts")
+	}
+	if !restoreClear(dir) {
+		return nil, diskCheckFailure("restore")
+	}
 	p := &deepPolicy{AccountsDir: dir, Settings: filepath.Join(dir, "settings.json")}
 	data, ok := localRead(p.Settings)
 	sum := sha256.Sum256(data)
 	p.Digest = hex.EncodeToString(sum[:])
 	raw := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-	if !ok || !utf8.Valid(raw) || !unambiguousJSON(raw) {
-		return nil, errDiskPolicy
+	if !ok || !utf8.Valid(raw) || !unambiguousJSON(raw) || !json.Valid(raw) || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		return nil, diskCheckFailure("settings")
 	}
-	// Resolve concurrency once, after diskAccounts has excluded disabled,
-	// expired and otherwise unavailable accounts from the policy.
-	if p.localLimits(raw) != nil || diskAccounts(dir, raw, p) != nil {
-		return nil, errDiskPolicy
+	// Resolve concurrency after projecting the candidate accounts.
+	if p.localLimits(raw) != nil {
+		return nil, diskCheckFailure("settings")
+	}
+	if diskAccounts(dir, raw, p) != nil {
+		return nil, diskCheckFailure("accounts")
 	}
 	if err := diskSettings(raw, p); err != nil {
-		return nil, err
+		if errors.Is(err, errDiskAuth) {
+			return nil, diskCheckFailure("auth")
+		}
+		return nil, diskCheckFailure("settings")
 	}
-	if diskMedia(dir, raw, p) != nil || diskProviders(dir, raw, p) != nil {
-		return nil, errDiskPolicy
+	if !localSettings(raw, p.Keys) {
+		return nil, diskCheckFailure("auth")
+	}
+	if diskMedia(dir, raw, p) != nil {
+		return nil, diskCheckFailure("media")
+	}
+	if diskProviders(dir, raw, p) != nil {
+		return nil, diskCheckFailure("providers")
+	}
+	if len(mode) > 0 && mode[0] == diskPreflight {
+		// All account loaders use diskCredential.bind. Check the settings
+		// stamp again without creating the non-authoritative cache.
+		if !(fileStamp{p.Settings, sum}).current() {
+			return nil, diskCheckFailure("policy")
+		}
+		return p, nil
 	}
 	// This policy has no supervisor lease. Quotas roll over at local midnight.
 	p.ValidUntil = 0
@@ -239,7 +268,7 @@ func autonomous(ctx context.Context, _ io.Reader) error {
 	return runDisk(ctx, os.Args[2:], os.Stdout)
 }
 
-func runDisk(ctx context.Context, args []string, output io.Writer) error {
+func runDisk(ctx context.Context, args []string, output io.Writer) (result error) {
 	flags := flag.NewFlagSet("autonomous", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	addr := flags.String("listen", "127.0.0.1:8799", "loopback endpoint")
@@ -249,8 +278,16 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 	python := flags.String("python", "python", "Python executable")
 	root := flags.String("app-dir", ".", "application directory")
 	lan := flags.Bool("lan", false, "allow explicit wildcard binding")
+	check := flags.Bool("check-config", false, "validate local policy without starting the gateway")
 	initDB := flags.Bool("init-ledger", false, "initialize an empty usage directory")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *dir == "" || *usage == "" {
+	invalid := flags.Parse(args) != nil || flags.NArg() != 0 || *dir == "" || *usage == ""
+	if *check {
+		if invalid {
+			return reportDiskCheck(output, diskCheckFailure("policy"))
+		}
+		return reportDiskCheck(output, checkDiskConfig(*dir))
+	}
+	if invalid {
 		return errors.New("usage: --autonomous --accounts-dir DIR --usage-dir DIR --listen 127.0.0.1:8799 [--init-ledger]")
 	}
 	host, _, err := net.SplitHostPort(*addr)
@@ -261,6 +298,22 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 	dbDir, e2 := filepath.Abs(*usage)
 	if e != nil || e2 != nil || !localDirectory(accounts) || !restoreClear(accounts) {
 		return errDiskPolicy
+	}
+	// Only an offline wizard handoff may return to Python before admission.
+	// Do not replay a startup once this listener has served any model traffic.
+	upgrading := *panel && os.Getenv("WB_WIZARD_JOB") != "" && os.Getenv("WB_UPGRADE_LAUNCH") == "1"
+	if upgrading {
+		defer func() {
+			if result != nil && upgrading && ctx.Err() == nil {
+				_ = os.Setenv("WB_WIZARD_RECOVERY", os.Getenv("WB_WIZARD_JOB"))
+				_, port, _ := net.SplitHostPort(*addr)
+				cmd := []string{*python, "-X", "utf8", "-u", filepath.Join(*root, "wb_upgrade.py"), "--port", port, "--accounts-dir", accounts, "--usage-dir", dbDir}
+				if *lan {
+					cmd = append(cmd, "--lan")
+				}
+				result = &pythonSwitch{cmd}
+			}
+		}()
 	}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -348,11 +401,38 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 		}
 		defer closePanel()
 	}
+	if upgrading {
+		// The new management worker authenticates and verifies the ledger before
+		// reporting ready. No client request can race a failed handoff.
+		timeout := time.NewTimer(45 * time.Second)
+		defer timeout.Stop()
+		poll := time.NewTicker(50 * time.Millisecond)
+		defer poll.Stop()
+		for g.panel.peer.Load() == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timeout.C:
+				return errors.New("wizard panel startup timeout")
+			case <-poll.C:
+			}
+		}
+		if g.deep.blocked.Load() || !g.deep.policy.Load().current() {
+			return errDiskPolicy
+		}
+		upgrading = false
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); w.watch(c) }()
 	defer func() { cancel(); <-stopped }()
+	// Only a ready management worker can confirm a portable update.
+	appVersion := os.Getenv("WB_UPGRADE_VERSION")
+	reportVersion := os.Getenv("WB_UPGRADE_LAUNCH") == "1" && regexp.MustCompile(`^[0-9]+[.][0-9]+[.][0-9]+$`).MatchString(appVersion)
 	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.URL.Path == "/health" {
+			if reportVersion && g.panel != nil && g.panel.peer.Load() != nil {
+				rw.Header().Set("Server", "wb-proxy/"+appVersion)
+			}
 			p := g.deep.policy.Load()
 			healthy := p.current() && (len(p.Accounts) > 0 || g.panel != nil) && !g.deep.blocked.Load()
 			rw.Header().Set("Content-Type", "application/json")
@@ -397,6 +477,15 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 		case <-time.After(5 * time.Second):
 		}
 		return errors.New("drain timed out")
+	}
+	if g.panel != nil && g.panel.switchPython.Load() && ctx.Err() == nil {
+		// Returning unwinds every defer, including the worker, epoch and disk lock.
+		_, port, _ := net.SplitHostPort(g.cfg.Listen)
+		cmd := []string{g.panel.python, "-X", "utf8", "-u", filepath.Join(g.panel.root, "wb_upgrade.py"), "--port", port, "--accounts-dir", accounts, "--usage-dir", dbDir}
+		if *lan {
+			cmd = append(cmd, "--lan")
+		}
+		return &pythonSwitch{cmd}
 	}
 	return nil
 }

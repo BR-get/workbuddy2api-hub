@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 rem ===========================================================
 rem  WorkBuddy launcher - starts the 2api proxy when it is not
 rem  already listening, then opens the executor workbench window.
@@ -10,7 +10,7 @@ rem
 rem  Optional environment variables:
 rem    WORKBUDDY_GATEWAY_DIR   gateway folder that holds desktop\app
 rem    WORKBUDDY_NODE          node.exe used to open the window
-rem    WORKBUDDY_PYTHON        python.exe used to run wb_proxy.py
+rem    WORKBUDDY_PYTHON        Python used to run the service
 rem    WORKBUDDY_PROBE_PYTHON  console python.exe for the health probe
 rem    WORKBUDDY_WORKBENCH_EMBED_URL / _EMBED_TITLE / _EMBED_ORIGINS
 rem                            optional panel embedded in the window
@@ -26,7 +26,10 @@ rem ===========================================================
 set "PORT=%~1"
 if "%PORT%"=="" set "PORT=8788"
 set "HERE=%~dp0"
+rem Keep --probe-only on wb_proxy.py. Only the service goes through the upgrade gate.
 set "SCRIPT=%HERE%wb_proxy.py"
+set "ENTRY=%SCRIPT%"
+if exist "%HERE%wb_upgrade.py" set "ENTRY=%HERE%wb_upgrade.py"
 
 if not exist "%SCRIPT%" goto no_script
 
@@ -44,8 +47,8 @@ goto proxy_running
 
 :port_free
 
-echo [launcher] starting wb_proxy.py on port %PORT% ...
-start "" /D "%HERE%" "%PYW%" "%SCRIPT%" --port %PORT%
+echo [launcher] starting gateway on port %PORT% ...
+start "" /D "%HERE%" "%PYW%" -X utf8 -u "%ENTRY%" --port %PORT%
 
 set /a TRIES=0
 :wait_proxy
