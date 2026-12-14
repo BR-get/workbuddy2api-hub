@@ -2,6 +2,7 @@
 
 import hmac
 import ipaddress
+import math
 import os
 import threading
 import time
@@ -25,7 +26,7 @@ def initialize(runtime):
     app._lock = threading.Lock()
     app._login_lock = threading.Lock()
     app._live_usage = app._LiveUsage()
-    app._chat_slots = threading.BoundedSemaphore(app.MAX_CONCURRENT_CHAT)
+    app._chat_slots = _ChatSlots(app.MAX_CONCURRENT_CHAT)
     app._login_attempts = {}  # ip -> list of timestamp
     app.TRUSTED_PROXIES = app.parse_trusted_proxies(os.environ.get("WB_TRUSTED_PROXIES", ""))
     app._PROXY_HEADER_IP_MAX = 64  # 最长的 IPv6 文本也到不了 46 字符，再长就是垃圾
@@ -133,34 +134,110 @@ class _LiveUsage:
                     "chat_limit": app.MAX_CONCURRENT_CHAT}
 
 
+class _ChatSlots:
+    """Bounded permits with a capacity independent of outstanding leases."""
+
+    def __init__(self, limit):
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+            raise ValueError("invalid chat slot limit")
+        self._cond = threading.Condition()
+        self._limit = limit
+        self._held = 0
+        self._waiting = 0
+
+    def acquire(self, blocking=True, timeout=None):
+        if not blocking and timeout is not None:
+            raise ValueError("can't specify timeout for non-blocking acquire")
+        with self._cond:
+            if self._held >= self._limit:
+                if not blocking:
+                    return False
+                deadline = None if timeout is None else time.monotonic() + timeout
+                self._waiting += 1
+                try:
+                    while self._held >= self._limit:
+                        left = None if deadline is None else deadline - time.monotonic()
+                        if left is not None and left <= 0:
+                            return False
+                        self._cond.wait(left)
+                finally:
+                    self._waiting -= 1
+            self._held += 1
+            return True
+
+    __enter__ = acquire
+
+    def release(self, n=1):
+        if not isinstance(n, int) or n < 1:
+            raise ValueError("n must be a positive integer")
+        with self._cond:
+            if n > self._held:
+                raise ValueError("Semaphore released too many times")
+            self._held -= n
+            if self._held < self._limit:
+                self._cond.notify(min(n, self._limit - self._held))
+
+    def __exit__(self, *args):
+        self.release()
+
+    def configure(self, limit, wait_seconds, *, grow_only=False):
+        with self._cond:
+            if grow_only and limit <= app.MAX_CONCURRENT_CHAT:
+                return False
+            previous = self._limit
+            self._limit = limit
+            app.MAX_CONCURRENT_CHAT = limit
+            if wait_seconds is not None:
+                app.CHAT_SLOT_WAIT_SECONDS = wait_seconds
+            # A reduction never cancels a lease. Releases drain any excess
+            # before another waiter can enter. Existing waits keep their deadline.
+            if limit > previous and self._held < limit:
+                self._cond.notify(min(self._waiting, limit - self._held))
+            return True
+
+    def counts(self):
+        with self._cond:
+            return self._held, self._waiting
+
+
+def apply_chat_slots(limit, wait_seconds):
+    """Apply an explicit panel limit in place, including downward changes."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("chat limit must be a positive integer")
+    if (isinstance(wait_seconds, bool) or not isinstance(wait_seconds, (int, float))
+            or not 0 <= wait_seconds <= threading.TIMEOUT_MAX
+            or not math.isfinite(wait_seconds)):
+        raise ValueError("invalid chat slot wait")
+    app._chat_slots.configure(limit, float(wait_seconds))
+    return limit
+
+
+def chat_slot_counts():
+    """Return occupied and queued requests from one consistent observation."""
+    return app._chat_slots.counts()
+
+
 def resize_chat_slots(ready_accounts):
-    """Size the chat concurrency ceiling from the pool, when asked to.
-
-    With WB_MAX_CONCURRENT_CHAT=auto the ceiling becomes one slot per ready
-    account (never below CHAT_SLOTS_FLOOR), so the gateway scales with the pool
-    it actually has instead of a constant that fits neither a 5-account nor a
-    200-account deployment. A fixed numeric WB_MAX_CONCURRENT_CHAT keeps the
-    1.6.x behaviour and makes this a no-op.
-
-    Only ever grows the ceiling. Requests already holding a slot keep theirs -
-    replacing the semaphore cannot revoke a permit - so a shrink would let the
-    in-flight count exceed the new ceiling and the surplus releases would raise
-    ValueError from BoundedSemaphore. Growing is the direction that matters:
-    the pool is loaded once at startup, so in practice this runs before the
-    listener accepts anything.
-    """
+    """Keep the legacy auto-sizing rule: grow from the pool, never shrink."""
     if not app.CHAT_SLOTS_AUTO:
         return app.MAX_CONCURRENT_CHAT
     try:
         wanted = max(app.CHAT_SLOTS_FLOOR, int(ready_accounts or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return app.MAX_CONCURRENT_CHAT
-    if wanted <= app.MAX_CONCURRENT_CHAT:
-        return app.MAX_CONCURRENT_CHAT
-    app.MAX_CONCURRENT_CHAT = wanted
-    app._chat_slots = threading.BoundedSemaphore(wanted)
+    slots = app._chat_slots
+    if isinstance(slots, _ChatSlots):
+        if not slots.configure(wanted, None, grow_only=True):
+            return app.MAX_CONCURRENT_CHAT
+    else:
+        # Legacy embedders may inject a fixed threading.BoundedSemaphore.
+        # Only this bootstrap path retains their original fresh-pool contract.
+        if wanted <= app.MAX_CONCURRENT_CHAT:
+            return app.MAX_CONCURRENT_CHAT
+        app._chat_slots = _ChatSlots(wanted)
+        app.MAX_CONCURRENT_CHAT = wanted
     app.log("chat slots : %d (one per ready account; WB_MAX_CONCURRENT_CHAT=auto)"
-        % wanted)
+            % wanted)
     return wanted
 
 

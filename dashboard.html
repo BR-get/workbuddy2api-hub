@@ -2518,7 +2518,54 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
   var ATTRS = ['title', 'placeholder', 'aria-label', 'data-label', 'alt'];
   var SKIP = {SCRIPT: 1, STYLE: 1, TEXTAREA: 1, NOSCRIPT: 1};
   var DICT = {
+    "并发与调度设置": "Concurrency and scheduling settings",
+    "等待实时数据": "Waiting for live data",
+    "并发中 / 全局上限": "Active / global limit",
+    "可用账号": "Ready accounts",
+    "账号池容量": "Account pool capacity",
+    "Python 的排队数包含 Key 和全局等待，Go 显示调度队列。": "Python counts requests waiting for a key or global slot. Go shows its scheduling queue.",
+    "账号池容量等于可用账号数乘以单账号上限。实际并发还受全局上限、模型权限和账号状态影响。": "Pool capacity is the number of ready accounts times the per-account limit. The global limit, model access and account status also affect concurrency.",
+    "全局并发模式": "Global concurrency mode",
+    "环境默认": "Environment defaults",
+    "沿用环境设置的全局上限和排队超时。": "Use the global limit and queue timeout from the environment.",
+    "自动调整": "Automatic",
+    "取 32 和可用账号数中的较大值。": "Use 32 or the number of ready accounts, whichever is higher.",
+    "自定义上限": "Custom limit",
+    "固定全局上限，不随账号数量变化。": "Keep the limit fixed as the account count changes.",
+    "全局并发上限": "Global limit",
+    "排队超时（秒）": "Queue timeout (seconds)",
+    "单账号并发上限": "Per-account limit",
+    "0 表示不限，或填写 1 至 10 的整数。": "Enter 1–10, or 0 for unlimited.",
+    "全局并发已满时，请求最多等待设定的秒数。设为 0 则不排队。": "When the global limit is reached, requests wait up to the timeout. Set it to 0 to skip waiting.",
+    "保存调度设置": "Save settings",
+    "由环境决定": "Set by the environment",
+    "随可用账号数调整": "Based on ready accounts",
+    "请输入 1 至 4096 的整数。": "Enter a whole number from 1 to 4096.",
+    "可填 0 至 3600 秒，支持小数。": "0–3600 seconds. Decimals allowed.",
+    "实时数据": "Live",
+    "实时数据暂不可用": "Live data unavailable",
+    "未收到有效的调度设置": "Invalid scheduling settings in the response",
+    "已保存，等待 Go 同步": "Saved. Waiting for Go to sync.",
+    "并发与调度设置已保存": "Concurrency and scheduling settings saved",
     "网关内核": "Gateway engine",
+    "Go 主程序": "Go main process",
+    "Python 管理子进程": "Python management worker",
+    "管理面板重启次数": "Panel restarts",
+    "面板正常": "Healthy",
+    "面板异常": "Panel unhealthy",
+    "重新加载配置": "Reload configuration",
+    "重启管理面板": "Restart panel",
+    "Go 管理面板进程。重启面板不会重启 Go 主程序。": "Go supervises the panel. Restarting the panel leaves Go running.",
+    "确定重启 Python 管理面板？面板会短暂断开，可能需要重新登录。": "Restart the Python management panel? It will disconnect briefly and you may need to sign in again.",
+    "确定让 Go 重新读取已保存的账号和调度配置？": "Reload the saved accounts and scheduling settings in Go?",
+    "正在重新加载配置…": "Reloading configuration…",
+    "Go 已重新加载配置。": "Go reloaded the configuration.",
+    "正在等待管理面板恢复…": "Waiting for the panel to reconnect…",
+    "管理面板已重启。": "Panel restarted.",
+    "无法确认面板已恢复，请刷新状态或重新登录。": "Could not confirm panel recovery. Refresh the status or sign in again.",
+    "重新加载失败，请检查配置和运行日志。": "Reload failed. Check the configuration and logs.",
+    "Go 已暂停接收请求，请检查调度配置和用量账本。": "Go paused admission. Check the scheduling settings and usage ledger.",
+    "请求已暂停": "Requests paused",
     "切换内核，查看进程、请求去向与结算状态。": "Switch engines and monitor processes, routing and settlements.",
     "7 个分组 · 43 项": "7 groups · 43 settings",
     "当前运行": "Running",
@@ -4651,7 +4698,55 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '小浣熊禁用总览': 'Raccoon disabled overview'
   };
   var HANT_PHRASES = {
+    "并发与调度设置": "並行與排程設定",
+    "等待实时数据": "等待即時資料",
+    "并发中 / 全局上限": "執行中 / 全域上限",
+    "可用账号": "可用帳號",
+    "账号池容量": "帳號池容量",
+    "Python 的排队数包含 Key 和全局等待，Go 显示调度队列。": "Python 的排隊數包含 Key 和全域等待，Go 顯示排程佇列。",
+    "账号池容量等于可用账号数乘以单账号上限。实际并发还受全局上限、模型权限和账号状态影响。": "帳號池容量等於可用帳號數乘以單帳號上限。實際並行數還受全域上限、模型權限和帳號狀態影響。",
+    "全局并发模式": "全域並行模式",
+    "环境默认": "環境預設",
+    "沿用环境设置的全局上限和排队超时。": "沿用環境設定的全域上限和排隊逾時。",
+    "自动调整": "自動調整",
+    "取 32 和可用账号数中的较大值。": "取 32 和可用帳號數中的較大值。",
+    "自定义上限": "自訂上限",
+    "固定全局上限，不随账号数量变化。": "固定全域上限，不隨帳號數量變化。",
+    "全局并发上限": "全域並行上限",
+    "排队超时（秒）": "排隊逾時（秒）",
+    "单账号并发上限": "單帳號並行上限",
+    "0 表示不限，或填写 1 至 10 的整数。": "0 表示不限，或填寫 1 至 10 的整數。",
+    "全局并发已满时，请求最多等待设定的秒数。设为 0 则不排队。": "全域並行已滿時，請求最多等待設定的秒數。設為 0 則不排隊。",
+    "保存调度设置": "儲存排程設定",
+    "由环境决定": "由環境決定",
+    "随可用账号数调整": "隨可用帳號數調整",
+    "请输入 1 至 4096 的整数。": "請輸入 1 至 4096 的整數。",
+    "可填 0 至 3600 秒，支持小数。": "可填 0 至 3600 秒，支援小數。",
+    "实时数据": "即時資料",
+    "实时数据暂不可用": "即時資料暫時無法取得",
+    "未收到有效的调度设置": "未收到有效的排程設定",
+    "已保存，等待 Go 同步": "已儲存，等待 Go 同步",
+    "并发与调度设置已保存": "並行與排程設定已儲存",
+    "排队中": "排隊中",
     "网关内核": "閘道核心",
+    "Go 主程序": "Go 主程式",
+    "Python 管理子进程": "Python 管理子行程",
+    "管理面板重启次数": "管理面板重啟次數",
+    "面板正常": "面板正常",
+    "面板异常": "面板異常",
+    "重新加载配置": "重新載入設定",
+    "重启管理面板": "重啟管理面板",
+    "Go 管理面板进程。重启面板不会重启 Go 主程序。": "Go 管理面板行程。重啟面板不會重啟 Go 主程式。",
+    "确定重启 Python 管理面板？面板会短暂断开，可能需要重新登录。": "確定重啟 Python 管理面板？面板會短暫中斷，可能需要重新登入。",
+    "确定让 Go 重新读取已保存的账号和调度配置？": "確定讓 Go 重新讀取已儲存的帳號及排程設定？",
+    "正在重新加载配置…": "正在重新載入設定…",
+    "Go 已重新加载配置。": "Go 已重新載入設定。",
+    "正在等待管理面板恢复…": "正在等候管理面板恢復…",
+    "管理面板已重启。": "管理面板已重啟。",
+    "无法确认面板已恢复，请刷新状态或重新登录。": "無法確認面板已恢復，請重新整理狀態或重新登入。",
+    "重新加载失败，请检查配置和运行日志。": "重新載入失敗，請檢查設定及執行日誌。",
+    "Go 已暂停接收请求，请检查调度配置和用量账本。": "Go 已暫停接收請求，請檢查排程設定及用量帳本。",
+    "请求已暂停": "請求已暫停",
     "切换内核，查看进程、请求去向与结算状态。": "切換核心，查看行程、請求去向與結算狀態。",
     "7 个分组 · 43 项": "7 個群組 · 43 項",
     "当前运行": "目前執行",
@@ -10280,6 +10375,47 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
 <!--wb-panel:kernel.css-->
 <!--wb-panel:selftest.css-->
 </style>
+<style>
+#chatScheduling{container-type:inline-size;min-width:0}
+#chatScheduling .schedule-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+#chatScheduling .schedule-status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+#chatScheduling .schedule-status.online{color:var(--accent2)}
+#chatScheduling .schedule-metrics,#chatScheduling .schedule-inputs,#chatScheduling .schedule-modes{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;overflow-wrap:anywhere
+}
+#chatScheduling .schedule-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--line);margin-bottom:8px}
+#chatScheduling .schedule-metrics>div{display:flex;flex-direction:column;justify-content:space-between;
+  background:var(--panel2);padding:13px 16px;color:var(--dim);font-size:12px;gap:6px}
+#chatScheduling .schedule-metrics strong{font-size:20px;line-height:1.25;color:var(--fg);font-variant-numeric:tabular-nums}
+#chatScheduling #chatActive{color:var(--accent)}
+#chatScheduling #chatQueued.waiting,#chatScheduling em.pending{color:var(--warn)}
+#chatScheduleFields{min-width:0;border:0;padding:0;margin:20px 0 0}
+#chatScheduleFields legend{padding:0;margin:0 0 9px;color:var(--fg);font-weight:600;font-size:13px}
+#chatScheduling label{display:flex;min-width:0;margin:0;gap:6px;font-size:13px;color:var(--fg);line-height:1.5;white-space:normal}
+#chatScheduling small{display:block;font-size:12px;font-weight:400;line-height:1.55;color:var(--dim)}
+#chatScheduling .schedule-modes label{cursor:pointer;align-items:flex-start;gap:9px;border:1px solid var(--line);
+  background:var(--panel);padding:12px;border-radius:10px;transition:border-color .15s,background .15s}
+#chatScheduling .schedule-modes label:hover{border-color:var(--line-hover)}
+#chatScheduling .schedule-modes label:has(:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+#chatScheduling .schedule-modes label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+#chatScheduling input[type=radio]{width:16px;height:16px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--accent)}
+#chatScheduling .schedule-modes small{margin-top:3px}
+#chatScheduling .schedule-inputs{margin:18px 0}
+#chatScheduling .schedule-inputs label{flex-direction:column;align-items:stretch}
+#chatScheduling input[type=number]{box-sizing:border-box;min-width:0;width:100%;max-width:none;height:38px;font:inherit;font-variant-numeric:tabular-nums}
+#chatScheduling input[type=number]:disabled{opacity:1;background:var(--panel2);color:var(--dim)}
+#chatScheduling .schedule-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  border-top:1px solid var(--line);padding-top:14px}
+#chatScheduling .schedule-footer button{flex:none}
+@container (max-width:590px){
+  #chatScheduling .schedule-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #chatScheduling .schedule-modes,#chatScheduling .schedule-inputs{grid-template-columns:1fr;gap:9px}
+  #chatScheduling .schedule-metrics>div,#chatScheduling .schedule-modes label{padding:10px}
+  #chatScheduling .schedule-footer{flex-direction:column;align-items:stretch}
+  #chatScheduling input[type=number]{font-size:16px}
+}
+</style>
 </head>
 <body>
 <header>
@@ -13424,31 +13560,53 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
         </div>
       </section>
 
-      <section data-cat="limits" data-settings-group="stability">
+      <section id="chatScheduling" data-cat="limits" data-settings-group="stability">
         <div class="tw-section-head">
-          <div>
-            <h2 class="tw-section-title">账号级并发上限 <em id="setAccountConcurrentState"></em></h2>
-            <div class="tw-help">
-              一个上游账号同时最多接几个请求。0 = 不限（默认，跟没这个功能一样）；1 = 一个账号同时只接一个；N = 一个账号最多同时接 N 个。
-            </div>
-            <div class="tw-help">
-              整个池子能同时接多少 = 账号数 × N（本机 24 个账号：1 → 24 个，3 → 72 个，10 → 240 个）。超出这个数的请求不排队，直接回「每个账号都在忙」，客户端自己重试。
-            </div>
-            <div class="tw-warn-help">
-              它只防「同一瞬间两个请求压到同一个账号上」（上游按账号+分钟计 token，压一起会回 429、账号被停放）。它治不了「两个开场白相同的会话每轮互换账号」——那种情况每轮都丢缓存，要靠下面的「更稳的会话粘滞键」。
-            </div>
-            <div class="tw-help">
-              1 和 2–10 的实际区别：只有 1 能保证两个同开场白的会话不会同时撞进同一个号；2 以上只是把总容量放大，两个会话又能同时进同一个号（该撞还是撞）；10 在 24 个账号下基本等于「不限」，除非真的同时有 240 个以上请求。日常两三个会话用不到它，保持 0 即可。
-            </div>
-          </div>
-          <div class="tw-form-actions">
-            <label class="tw-check-row">
-              <input id="setAccountConcurrent" type="number" min="0" max="10" step="1" style="width:90px">
-              个 / 账号
-            </label>
-            <button onclick="saveAccountConcurrent(this)">保存</button>
-          </div>
+          <h2 class="tw-section-title">并发与调度设置 <em id="setAccountConcurrentState" role="status"></em></h2>
+          <span class="schedule-status" id="chatLiveStatus">等待实时数据</span>
         </div>
+        <div class="schedule-metrics">
+          <div><span>并发中 / 全局上限</span><strong id="chatActive">—</strong></div>
+          <div><span>排队中</span><strong id="chatQueued">—</strong></div>
+          <div><span>可用账号</span><strong id="chatReady">—</strong></div>
+          <div><span>账号池容量</span><strong id="chatCapacity">—</strong></div>
+        </div>
+        <div class="tw-help">Python 的排队数包含 Key 和全局等待，Go 显示调度队列。</div>
+        <div class="tw-help">账号池容量等于可用账号数乘以单账号上限。实际并发还受全局上限、模型权限和账号状态影响。</div>
+        <form id="chatScheduleForm" novalidate onsubmit="event.preventDefault();saveAccountConcurrent()">
+          <fieldset id="chatScheduleFields" disabled>
+            <legend>全局并发模式</legend>
+            <div class="schedule-modes">
+              <label><input type="radio" name="chatMode" value="inherit" checked>
+                <span><b>环境默认</b><small>沿用环境设置的全局上限和排队超时。</small></span>
+              </label>
+              <label><input type="radio" name="chatMode" value="auto">
+                <span><b>自动调整</b><small>取 32 和可用账号数中的较大值。</small></span>
+              </label>
+              <label><input type="radio" name="chatMode" value="fixed">
+                <span><b>自定义上限</b><small>固定全局上限，不随账号数量变化。</small></span>
+              </label>
+            </div>
+            <div class="schedule-inputs">
+              <label><span>全局并发上限</span>
+                <input id="setChatLimit" class="tw-control" type="number" inputmode="numeric" min="1" max="4096" step="1" required disabled>
+                <small id="chatLimitHint">由环境决定</small>
+              </label>
+              <label><span>排队超时（秒）</span>
+                <input id="setChatWaitSeconds" class="tw-control" type="number" inputmode="decimal" min="0" max="3600" step="any" required disabled>
+                <small id="chatWaitHint">由环境决定</small>
+              </label>
+              <label><span>单账号并发上限</span>
+                <input id="setAccountConcurrent" class="tw-control" type="number" inputmode="numeric" min="0" max="10" step="1" required>
+                <small>0 表示不限，或填写 1 至 10 的整数。</small>
+              </label>
+            </div>
+          </fieldset>
+          <div class="schedule-footer">
+            <span class="tw-help">全局并发已满时，请求最多等待设定的秒数。设为 0 则不排队。</span>
+            <button id="saveChatSchedule" type="submit" disabled>保存调度设置</button>
+          </div>
+        </form>
       </section>
 
       <section data-cat="models" data-settings-group="stability">
@@ -25029,6 +25187,7 @@ async function loadMediaModels(force){
 }
 
 async function loadMediaTasks(force){
+  if(!PANEL_READY) return;
   const box = document.getElementById('mediaTasksList');
   const state = document.getElementById('mediaTasksState');
   if(!box) return;
@@ -25423,8 +25582,10 @@ function applyOutboundTlsStatus(tls){
 }
 
 async function loadSettings(showToast, opts){
+  const scheduleRevision = chatSchedule.revision;
   try {
     const data = await getJSON('/settings');
+    if(scheduleRevision === chatSchedule.revision) chatSchedule.load(data.chat_concurrency);
     if(opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){
       offerUsageUpgrade(data.usage_upgrade_bytes);
     }
@@ -25911,14 +26072,6 @@ async function loadSettings(showToast, opts){
         } else {
           holdAlert.style.display = 'none';
         }
-      }
-      const accountConcurrent = (typeof data.account_max_concurrent === 'number') ? data.account_max_concurrent : 0;
-      const accountConcurrentInput = document.getElementById('setAccountConcurrent');
-      if(accountConcurrentInput) accountConcurrentInput.value = accountConcurrent;
-      const accountConcurrentState = document.getElementById('setAccountConcurrentState');
-      if(accountConcurrentState){
-        accountConcurrentState.textContent = accountConcurrent > 0 ? '(' + accountConcurrent + ' 个 / 账号)' : '(不限)';
-        accountConcurrentState.style.color = accountConcurrent > 0 ? 'var(--accent2)' : 'var(--dim)';
       }
       const affinityStableKey = data.affinity_stable_key_enabled === true;
       const affinityStableKeyInput = document.getElementById('setAffinityStableKey');
@@ -27432,26 +27585,126 @@ async function saveAffinityStableKey(btn){
   }
 }
 
-/* 账号级并发上限：0 = 不限，1..10 = 每账号同时几个。后端只接受整数，
-   空值/小数/非数字就地拦下，不送上去换 400。 */
-async function saveAccountConcurrent(btn){
-  const el = document.getElementById('setAccountConcurrent');
-  const raw = (el && el.value !== '') ? Number(el.value) : NaN;
-  const value = Math.floor(raw);
-  if(!isFinite(value) || value < 0 || value > 10){
-    toast('请输入 0 到 10 的整数（0 = 不限）', 'bad');
-    return;
+// Keep the settings snapshot, editable draft and live counters independent.
+const chatSchedule = (() => {
+  const byId = id => document.getElementById(id);
+  const form = byId('chatScheduleForm'), fields = byId('chatScheduleFields');
+  const limit = byId('setChatLimit'), wait = byId('setChatWaitSeconds'), account = byId('setAccountConcurrent');
+  const state = byId('setAccountConcurrentState'), save = byId('saveChatSchedule');
+  let saved = null, live = null, dirty = false, saving = false, revision = 0;
+  const count = v => Number.isSafeInteger(v) && v >= 0;
+  const number = v => count(v) ? fmt(v) : '—';
+  const modes = () => Array.from(form.querySelectorAll('input[name="chatMode"]'));
+  const mode = () => modes().find(r => r.checked)?.value || 'inherit';
+  const valid = c => c && ['inherit','auto','fixed'].includes(c.mode) &&
+    count(c.limit) && c.limit > 0 && Number.isFinite(c.wait_seconds) && c.wait_seconds >= 0 &&
+    count(c.account_limit) && c.account_limit <= 10;
+  function autoLimit(){
+    return count(live?.ready_accounts) ? Math.max(32, live.ready_accounts) : saved?.mode === 'auto' ? saved.limit : null;
   }
-  if(btn) btn.disabled = true;
-  try {
-    await postJSON('/settings/save', {account_max_concurrent: value});
-    toast(value > 0 ? ('已保存：每个账号同时最多 ' + value + ' 个请求') : '已保存：账号并发不限', 'ok');
-    loadSettings();
-  } catch(e) {
-    toast('保存失败: ' + e.message, 'bad');
-  } finally {
-    if(btn) btn.disabled = false;
+  function controls(){
+    const m = mode(), inherited = m === 'inherit';
+    fields.disabled = !saved || saving;
+    save.disabled = !saved || saving || !dirty;
+    limit.disabled = m !== 'fixed';
+    wait.disabled = inherited;
+    byId('chatLimitHint').textContent = inherited ? '由环境决定' : m === 'auto' ? '随可用账号数调整' : '请输入 1 至 4096 的整数。';
+    byId('chatWaitHint').textContent = inherited ? '由环境决定' : '可填 0 至 3600 秒，支持小数。';
   }
+  function changeMode(){
+    // Disabled fields show effective values. Retain manual edits across mode switches.
+    if(!limit.disabled) limit.dataset.draft = limit.value;
+    if(!wait.disabled) wait.dataset.draft = wait.value;
+    const m = mode();
+    limit.value = m === 'fixed' ? limit.dataset.draft : m === 'auto' ? autoLimit() ?? '' : saved.mode === 'inherit' ? saved.limit : '';
+    wait.value = m !== 'inherit' ? wait.dataset.draft : saved.mode === 'inherit' ? saved.wait_seconds : '';
+    controls();
+  }
+  function load(cfg){
+    if(dirty || saving || !valid(cfg)) return;
+    saved = cfg;
+    for(const radio of modes()) radio.checked = radio.value === cfg.mode;
+    limit.dataset.draft = limit.value = cfg.limit;
+    wait.dataset.draft = wait.value = cfg.wait_seconds;
+    account.value = cfg.account_limit;
+    controls();
+  }
+  function update(data){
+    live = data;
+    const status = byId('chatLiveStatus');
+    const available = count(data?.active_chats) && count(data?.queued_chats);
+    status.classList.toggle('online',available);
+    status.textContent = available ? '实时数据' : '实时数据暂不可用';
+    byId('chatActive').textContent = data ? number(data.active_chats)+' / '+number(data.chat_limit) : '—';
+    byId('chatQueued').textContent = number(data?.queued_chats);
+    byId('chatQueued').classList.toggle('waiting',data?.queued_chats > 0);
+    byId('chatReady').textContent = number(data?.ready_accounts);
+    byId('chatCapacity').textContent = data?.account_capacity === null ? '不限' : number(data?.account_capacity);
+    if(saved && mode() === 'auto') limit.value = autoLimit() ?? '';
+  }
+  function changed(event){
+    if(!saved || saving) return;
+    dirty = true;
+    state.textContent = '修改尚未保存';
+    state.classList.remove('pending');
+    if(event.target.name === 'chatMode') changeMode();
+    else save.disabled = false;
+  }
+  form.addEventListener('input',changed);
+  function reset(){
+    revision++;
+    saved = live = null;
+    saving = dirty = false;
+    for(const radio of modes()) radio.checked = radio.value === 'inherit';
+    limit.value = wait.value = account.value = '';
+    delete limit.dataset.draft;
+    delete wait.dataset.draft;
+    state.classList.remove('pending');
+    state.textContent = '';
+    controls();
+    update(null);
+  }
+  async function submit(){
+    if(!dirty || saving || !saved) return;
+    const m = mode();
+    for(const input of [limit,wait,account]){
+      if(!input.disabled && !input.reportValidity()) return;
+    }
+    const cfg = {
+      mode:m,
+      limit:m === 'fixed' ? limit.valueAsNumber : Math.min(4096,m === 'auto' ? autoLimit() ?? 32 : saved.limit),
+      wait_seconds:m === 'inherit' ? Math.min(3600,saved.wait_seconds) : wait.valueAsNumber,
+      account_limit:account.valueAsNumber
+    };
+    const ticket = ++revision;
+    saving = true;
+    controls();
+    try{
+      const result = await postJSON('/settings/save',{chat_concurrency:cfg});
+      if(ticket !== revision) return;
+      if(!result.ok || !valid(result.chat_concurrency)) throw new Error('未收到有效的调度设置');
+      saving = dirty = false;
+      load(result.chat_concurrency);
+      const pending = result.policy_pending === true;
+      state.classList.toggle('pending',pending);
+      state.textContent = pending ? '已保存，等待 Go 同步' : '';
+      toast(pending ? '已保存，等待 Go 同步' : '并发与调度设置已保存', pending ? 'warn' : 'ok');
+      if(window.refreshLiveUsage) window.refreshLiveUsage(true);
+    }catch(e){
+      if(ticket === revision) toast('保存失败: ' + e.message,'bad');
+    }finally{
+      if(ticket === revision){
+        revision++;
+        saving = false;
+        controls();
+      }
+    }
+  }
+  return {load,update,reset,submit,get revision(){return revision;}};
+})();
+
+async function saveAccountConcurrent(){
+  return chatSchedule.submit();
 }
 
 async function saveEgressBackoff(btn){
@@ -34896,6 +35149,7 @@ if (typeof SORT_DENY_TABLES !== 'undefined' && SORT_DENY_TABLES && SORT_DENY_TAB
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     });
+    if(key === 'stability' && window.refreshLiveUsage) window.refreshLiveUsage();
     var def = NEXT_SETTINGS_GROUPS[key];
     var title = document.getElementById('nextSettingsTitle');
     var desc = document.getElementById('nextSettingsDesc');
@@ -36442,7 +36696,6 @@ if (typeof SORT_DENY_TABLES !== 'undefined' && SORT_DENY_TABLES && SORT_DENY_TAB
     setRestrictionHoldState: 1,
     setMaxPayloadMB: 1,
     setHeaderTimeoutState: 1,
-    setAccountConcurrentState: 1,
     setAffinityStableKeyState: 1,
     setStatsTzState: 1
   };
@@ -37176,8 +37429,10 @@ function pulseBuckets(data){
       scope = '';
       resetPlot();
     }
-    if(!realm || !PANEL_READY || document.hidden || !el('pulse').offsetWidth) return;
-    if(window.refreshLiveUsage) window.refreshLiveUsage();
+    if(!PANEL_READY || document.hidden) return;
+    const overview = realm && el('pulse').offsetWidth;
+    if(window.refreshLiveUsage && (overview || el('chatScheduling').offsetWidth)) window.refreshLiveUsage();
+    if(!overview) return;
     const key = realm + '/' + period;
     if(scope === key && Date.now() < due) return;
     const ticket = ++serial;
@@ -37308,17 +37563,18 @@ function groupLogAlerts(entries){
     el(prefix+'Chats').textContent = data ? number(data.active_chats)+' / '+number(data.chat_limit) : '—';
   }
   // Reuse the dashboard refresh loop. The process counters don't depend on the selected realm.
-  window.refreshLiveUsage = async function(){
-    if(Date.now() < next) return;
+  window.refreshLiveUsage = async function(force = false){
+    if(!PANEL_READY || document.hidden || (!force && Date.now() < next)) return;
     const ticket = ++serial;
     next = Date.now()+30000;
     let data = null;
-    try{ data = await getJSON('/usage/live', POLL_READ); }catch(e){}
+    try{ data = await getJSON('/usage/live', force ? undefined : POLL_READ); }catch(e){}
     if(ticket !== serial) return;
     next = Date.now()+3500;
     snapshot = data;
     el('liveStrip').classList.toggle('online',!!data);
     showNumbers('live',data);
+    chatSchedule.update(data);
   };
   el('snapshotOpen').onclick = () => {
     // Only allow numeric fields. Never copy the dashboard DOM or account metadata.
@@ -37331,6 +37587,7 @@ function groupLogAlerts(entries){
     snapshot = null;
     el('liveStrip').classList.remove('online');
     showNumbers('live',null);
+    chatSchedule.reset();
     if(safe.hasAttribute('open')) safe.close();
     if(detail.hasAttribute('open')) detail.close();
     fields.replaceChildren();

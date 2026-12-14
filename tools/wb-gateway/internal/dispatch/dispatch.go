@@ -68,13 +68,17 @@ type Account struct {
 // including when a limit is disabled and later lowered during an active call.
 type Pool struct {
 	mu             sync.Mutex
-	total          int
+	total, queued  int
+	round          list.List
+	revision       uint64
 	keys, accounts map[string]int
 	changed        chan struct{}
 	last           map[string]uint64
 	scores         map[string]int64
 	sequence       uint64
 	cooldown       map[scope]time.Time
+	health         map[string]accountHealth
+	throttles      map[scope]throttle
 	sweep          time.Time
 	sessions       map[sessionID]*list.Element
 	recent         list.List
@@ -99,6 +103,7 @@ func New() *Pool {
 	return &Pool{
 		keys: make(map[string]int), accounts: make(map[string]int), changed: make(chan struct{}),
 		last: make(map[string]uint64), scores: make(map[string]int64), cooldown: make(map[scope]time.Time),
+		health: make(map[string]accountHealth), throttles: make(map[scope]throttle),
 		sessions: make(map[sessionID]*list.Element), now: time.Now,
 	}
 }
@@ -133,27 +138,62 @@ func (p *Pool) release(key, uid, model string, status int) {
 	p.total--
 	decrement(p.keys, key)
 	decrement(p.accounts, uid)
-	// Only a status is available here, not provider-specific reset metadata.
+	now := p.now()
 	// Don't turn a model throttle into a ban on the credential's other models.
 	var duration time.Duration
 	target := scope{uid: uid}
 	switch {
+	case status >= 200 && status < 300:
+		// A success from an older in-flight attempt must not erase a
+		// concurrent failure that is still in its cooldown window.
+		if m := (scope{uid, model}); !p.cooldown[m].After(now) {
+			delete(p.throttles, m)
+		}
+		if h, ok := p.health[uid]; ok && !p.cooldown[target].After(now) {
+			h.degradedUntil = time.Time{}
+			p.health[uid] = h
+		}
 	case status == 429:
 		target.model = model
-		duration = time.Minute
+		duration = p.backoff(target, now)
 	case status == 401 || status == 402 || status == 403:
 		duration = time.Minute
 	case status >= 500 && status < 600:
 		duration = 3 * time.Second
+		h := p.health[uid]
+		h.degradedUntil = now.Add(30 * time.Second)
+		p.health[uid] = h
 	}
 	if duration > 0 {
-		until := p.now().Add(duration)
+		until := now.Add(duration)
 		if until.After(p.cooldown[target]) {
 			p.cooldown[target] = until
 		}
 	}
+	p.notifyLocked()
+}
+
+func (p *Pool) notifyLocked() {
 	close(p.changed)
 	p.changed = make(chan struct{})
+}
+
+// Publish serializes an immutable policy swap with the grant of all three
+// permits. store must only publish the prepared snapshot, never perform I/O.
+func (p *Pool) Publish(store func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store()
+	p.revision++
+	p.notifyLocked()
+}
+
+// Counts reports actual capacity waiters and outstanding reservations. A
+// reservation remains active even if the new limit is zero (unlimited).
+func (p *Pool) Counts() (queued, active int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.queued, p.total
 }
 
 func decrement(m map[string]int, id string) {
@@ -306,7 +346,7 @@ func (p *Pool) bind(id sessionID, uid string, now time.Time) {
 }
 
 // Caller holds mu. Session history is only a ranking hint over the current
-// permitted set. Higher priority wins, then least recently assigned.
+// permitted set. Among healthy peers prefer affinity, priority and latency.
 func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now time.Time, available bool) (*Account, time.Duration, bool) {
 	if !now.Before(p.sweep) {
 		for target, until := range p.cooldown {
@@ -314,6 +354,7 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 				delete(p.cooldown, target)
 			}
 		}
+		p.sweepHealth(now)
 		p.sweep = now.Add(time.Minute)
 	}
 	var warm []binding
@@ -326,7 +367,7 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 	var weighted []*Account
 	var wake time.Duration
 	eligible := false
-	rank := len(warm)
+	var rank preference
 	for i := range accounts {
 		a := &accounts[i]
 		if a.Expires != 0 && a.Expires <= now.Unix() {
@@ -336,10 +377,7 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 		if limit > 0 && p.accounts[a.UID] >= limit {
 			continue
 		}
-		until := p.cooldown[scope{uid: a.UID}]
-		if m := p.cooldown[scope{a.UID, in.Model}]; m.After(until) {
-			until = m
-		}
+		until := p.holdUntil(a.UID, in.Model)
 		if delay := until.Sub(now); delay > 0 {
 			if wake == 0 || delay < wake {
 				wake = delay
@@ -353,17 +391,19 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 				break
 			}
 		}
-		if best == nil || r < rank || r == rank && a.Priority > best.Priority {
-			best, rank = a, r
+		pref := preference{degraded: p.health[a.UID].degradedUntil.After(now), affinity: r, priority: a.Priority}
+		if best == nil || pref.better(rank) {
+			best, rank = a, pref
 			weighted = weighted[:0]
 		}
-		if r != rank || a.Priority != best.Priority {
+		if rank != pref {
 			continue
 		}
 		if a.Weight > 1 {
 			weighted = append(weighted, a)
 		}
-		if p.last[a.UID] < p.last[best.UID] {
+		band, prior := p.latencyBand(a.UID, now), p.latencyBand(best.UID, now)
+		if band < prior || band == prior && p.last[a.UID] < p.last[best.UID] {
 			best = a
 		}
 	}
@@ -385,89 +425,174 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 	return best, wake, eligible
 }
 
+// ErrPolicyUpdating signals that the local settings revision is newer
+// than the last published immutable policy. Never admit using stale authority.
+var ErrPolicyUpdating = errors.New("waiting for updated policy")
+
 // Acquire grants one logical attempt. Admission failures return an HTTP status
 // and no lease. Never call an external quota reader while holding the pool lock.
 func (p *Pool) Acquire(ctx context.Context, cfg Config, in Input, quota func(keyID string) (tokens int64, credit float64, err error)) (*Lease, int, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, 499, err
-	}
-	k, ok := authenticate(cfg.Keys, in.Secret)
-	if !ok {
-		return nil, http.StatusUnauthorized, errors.New("invalid api key")
-	}
-	if cfg.Limit < 0 || cfg.AccountLimit < 0 || cfg.WaitMS < 0 ||
-		int64(cfg.WaitMS) > math.MaxInt64/int64(time.Millisecond) ||
-		k.Limit < 0 || k.DailyTokens < 0 || !finite(k.DailyCredit) {
-		return nil, http.StatusServiceUnavailable, errors.New("invalid dispatch policy")
-	}
-	// Input.Realm can be the panel default as well as a client hint.
-	// A bound key always wins. Never fall back outside that realm.
-	in.Realm = strings.TrimSpace(in.Realm)
-	if k.Realm != "" {
-		in.Realm = k.Realm
-	}
-	in.Model = strings.ToLower(strings.TrimSpace(in.Model))
-	if !allows(k.Models, in.Model) {
-		return nil, http.StatusForbidden, errors.New("model not permitted")
-	}
-	accounts := candidates(cfg, k, in)
-	id := sessionID{key: k.ID, realm: in.Realm, digest: sha256.Sum256([]byte(in.Session))}
-	deadline := time.Now().Add(time.Duration(cfg.WaitMS) * time.Millisecond)
-	waited := false
+	return p.AcquireLive(ctx, func() (Config, Input, error) { return cfg, in, nil }, quota)
+}
+
+// AcquireLive rebuilds the request's eligible accounts and key permissions on
+// publication. Reloads run outside mu and cannot extend the original wait.
+func (p *Pool) AcquireLive(ctx context.Context, load func() (Config, Input, error), quota func(string) (int64, float64, error)) (*Lease, int, error) {
+	var deadline time.Time
+	var ticket waiter
+	queued := false
+	defer func() {
+		if queued {
+			p.mu.Lock()
+			p.dequeue(&ticket, false)
+			p.mu.Unlock()
+		}
+	}()
+reload:
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, 499, err
 		}
 		p.mu.Lock()
-		if waited && !time.Now().Before(deadline) {
-			p.mu.Unlock()
-			return nil, http.StatusTooManyRequests, errors.New("dispatch wait timed out")
-		}
-		now := p.now()
-		available := (cfg.Limit == 0 || p.total < cfg.Limit) && (k.Limit == 0 || p.keys[k.ID] < k.Limit)
-		selected, wake, eligible := p.pick(accounts, in, id, cfg.AccountLimit, now, available)
-		if !eligible {
-			p.mu.Unlock()
-			return nil, http.StatusServiceUnavailable, errors.New("no eligible account")
-		}
-		if selected != nil && available {
-			a := *selected
-			p.total++
-			p.keys[k.ID]++
-			p.accounts[a.UID]++
-			p.sequence++
-			p.last[a.UID] = p.sequence
-			p.mu.Unlock()
-
-			return p.admit(ctx, k, a, in, id, quota, cfg.Revalidate)
-		}
-		changed := p.changed
+		revision, policyWake := p.revision, p.changed
 		p.mu.Unlock()
-		if !waited {
-			status, err := checkQuota(k, quota)
-			if ctx.Err() != nil {
+		cfg, in, err := load()
+		if queued && errors.Is(err, ErrPolicyUpdating) {
+			// A second save may race the first wake-up. Wait for publication
+			// within the original queue deadline, then recheck all permissions.
+			left := time.Until(deadline)
+			if left <= 0 {
+				return nil, http.StatusTooManyRequests, errors.New("dispatch wait timed out")
+			}
+			timer := time.NewTimer(min(left, time.Second))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
 				return nil, 499, ctx.Err()
+			case <-policyWake:
+				timer.Stop()
+				continue reload
+			case <-timer.C:
+				return nil, http.StatusServiceUnavailable, err
 			}
-			if err != nil {
-				return nil, status, err
+		}
+		if err != nil {
+			return nil, http.StatusServiceUnavailable, err
+		}
+		k, ok := authenticate(cfg.Keys, in.Secret)
+		if !ok {
+			return nil, http.StatusUnauthorized, errors.New("invalid api key")
+		}
+		if cfg.Limit < 0 || cfg.AccountLimit < 0 || cfg.WaitMS < 0 ||
+			int64(cfg.WaitMS) > math.MaxInt64/int64(time.Millisecond) ||
+			k.Limit < 0 || k.DailyTokens < 0 || !finite(k.DailyCredit) {
+			return nil, http.StatusServiceUnavailable, errors.New("invalid dispatch policy")
+		}
+		// Input.Realm can be the panel default as well as a client hint.
+		// A bound key always wins. Never fall back outside that realm.
+		in.Realm = strings.TrimSpace(in.Realm)
+		if k.Realm != "" {
+			in.Realm = k.Realm
+		}
+		in.Model = strings.ToLower(strings.TrimSpace(in.Model))
+		if !allows(k.Models, in.Model) {
+			return nil, http.StatusForbidden, errors.New("model not permitted")
+		}
+		accounts := candidates(cfg, k, in)
+		id := sessionID{key: k.ID, realm: in.Realm, digest: sha256.Sum256([]byte(in.Session))}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(time.Duration(cfg.WaitMS) * time.Millisecond)
+		}
+		waited := false
+		for {
+			if err := ctx.Err(); err != nil {
+				return nil, 499, err
 			}
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return nil, http.StatusTooManyRequests, errors.New("dispatch capacity unavailable")
-		}
-		if wake > 0 && wake < remaining {
-			remaining = wake
-		}
-		waited = true
-		timer := time.NewTimer(remaining)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, 499, ctx.Err()
-		case <-changed:
-			timer.Stop()
-		case <-timer.C:
+			p.mu.Lock()
+			if queued && !time.Now().Before(deadline) {
+				p.mu.Unlock()
+				return nil, http.StatusTooManyRequests, errors.New("dispatch wait timed out")
+			}
+			if revision != p.revision {
+				p.mu.Unlock()
+				continue reload
+			}
+			if queued && ticket.revision != revision {
+				if ticket.group.Value.(*keyQueue).id != k.ID {
+					p.dequeue(&ticket, false)
+					p.enqueue(&ticket, k.ID)
+				}
+				ticket.revision, ticket.model, ticket.candidates = revision, in.Model, accounts
+				ticket.limit, ticket.accountLimit = k.Limit, cfg.AccountLimit
+			}
+			now := p.now()
+			capacity := (cfg.Limit == 0 || p.total < cfg.Limit) && (k.Limit == 0 || p.keys[k.ID] < k.Limit)
+			available := capacity && p.turn(&ticket, now)
+			selected, wake, eligible := p.pick(accounts, in, id, cfg.AccountLimit, now, available)
+			if !eligible {
+				p.mu.Unlock()
+				return nil, http.StatusServiceUnavailable, errors.New("no eligible account")
+			}
+			if selected != nil && available {
+				a := *selected
+				if queued {
+					p.dequeue(&ticket, true)
+					queued = false
+				}
+				p.total++
+				p.keys[k.ID]++
+				p.accounts[a.UID]++
+				p.sequence++
+				p.last[a.UID] = p.sequence
+				p.mu.Unlock()
+
+				return p.admit(ctx, k, a, in, id, quota, cfg.Revalidate)
+			}
+			changed := p.changed
+			p.mu.Unlock()
+			if !waited {
+				status, err := checkQuota(k, quota)
+				if ctx.Err() != nil {
+					return nil, 499, ctx.Err()
+				}
+				if err != nil {
+					return nil, status, err
+				}
+			}
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return nil, http.StatusTooManyRequests, errors.New("dispatch capacity unavailable")
+			}
+			if wake > 0 && wake < remaining {
+				remaining = wake
+			}
+			if !queued {
+				p.mu.Lock()
+				if changed != p.changed {
+					p.mu.Unlock()
+					continue
+				}
+				ticket = waiter{revision: revision, model: in.Model, limit: k.Limit, accountLimit: cfg.AccountLimit, candidates: accounts}
+				p.enqueue(&ticket, k.ID)
+				queued = true
+				p.mu.Unlock()
+				// A new runnable request can join a key whose earlier
+				// requests are all blocked. Recheck only in that case.
+				if capacity && selected != nil {
+					waited = true
+					continue
+				}
+			}
+			waited = true
+			timer := time.NewTimer(remaining)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, 499, ctx.Err()
+			case <-changed:
+				timer.Stop()
+			case <-timer.C:
+			}
 		}
 	}
 }
@@ -498,7 +623,7 @@ func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id session
 	p.mu.Lock()
 	now := p.now()
 	expired := a.Expires != 0 && a.Expires <= now.Unix()
-	cooling := p.cooldown[scope{uid: a.UID}].After(now) || p.cooldown[scope{a.UID, in.Model}].After(now)
+	cooling := p.holdUntil(a.UID, in.Model).After(now)
 	if !expired && !cooling && in.Session != "" {
 		p.bind(id, a.UID, now)
 	}

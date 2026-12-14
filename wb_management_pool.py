@@ -537,6 +537,8 @@ def credit_grants(now=None):
     fetched = 0.0
     for account in (app.POOL.accounts if app.POOL else []):
         credits = getattr(account, "credits", None) or {}
+        if not isinstance(credits, dict):
+            continue  # legacy scalar balance has no grant history
         try:
             fetched = max(fetched, float(credits.get("updated_at") or 0))
         except (TypeError, ValueError):

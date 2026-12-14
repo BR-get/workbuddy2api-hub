@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+import wb_chat_scheduling
 import wb_identity
 import wb_ledger
 import wb_pool_scope
@@ -14,6 +15,7 @@ import wb_settings
 
 
 def snapshot(p):
+    wb_chat_scheduling.update_auto(p)
     directory = p.ACCOUNTS_DIR
     path = Path(wb_settings.settings_path(directory)).resolve()
     raw = path.read_bytes()
@@ -100,7 +102,9 @@ def snapshot(p):
                 valid_until=int(time.time()) + 10, since=int(p._local_midnight()))
 
 
-class Publisher:
+class UsageObserver:
+    """Follow committed Go events without acquiring a writer or publishing policy."""
+
     def __init__(self, control):
         self.control = control
         self.p = control.proxy
@@ -110,10 +114,54 @@ class Publisher:
         with closing(self.db.connection()) as cx:
             self.cursor = cx.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
         self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="go-usage", daemon=True)
+
+    def observe(self):
+        with closing(self.db.connection()) as cx:
+            rows = cx.execute("SELECT id,raw FROM events WHERE id>? ORDER BY id LIMIT 1024",
+                              (self.cursor,)).fetchall()
+        accounts = {a.uid: a for a in self.p.POOL.accounts}
+        for idx, raw in rows:
+            row = json.loads(raw)
+            self.cursor = idx
+            if row.get("engine") == "go":
+                self.p._after_usage_commit(row)
+                a = accounts.get(row.get("account"))
+                if a and row.get("credit", 0) > 0:
+                    a.consume_credit(row["credit"])
+
+    def tick(self):
+        self.observe()
+
+    def run(self):
+        failed = False
+        while not self.stop.wait(1):
+            try:
+                self.tick()
+                failed = False
+            except Exception:
+                if not failed:
+                    self.p.log("[WARN] Go usage/policy update failed")
+                failed = True
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(6)
+
+
+class Publisher(UsageObserver):
+    def __init__(self, control):
+        super().__init__(control)
+        self.publish_lock = threading.Lock()
+        control.publisher = self
         self.renewal = None
-        self.thread = threading.Thread(target=self.run, name="go-policy", daemon=True)
+        self.thread.name = "go-policy"
 
     def publish(self):
+        with self.publish_lock:
+            self._publish()
+
+    def _publish(self):
         policy = snapshot(self.p)
         if self.renewal and self.renewal.is_alive():
             policy["renew"] = {}
@@ -140,34 +188,11 @@ class Publisher:
         except Exception:
             self.p.log("[WARN] scheduled credential refresh failed", level="WARN")
 
-    def observe(self):
-        with closing(self.db.connection()) as cx:
-            rows = cx.execute("SELECT id,raw FROM events WHERE id>? ORDER BY id LIMIT 1024",
-                              (self.cursor,)).fetchall()
-        accounts = {a.uid: a for a in self.p.POOL.accounts}
-        for idx, raw in rows:
-            row = json.loads(raw)
-            self.cursor = idx
-            if row.get("engine") == "go":
-                self.p._after_usage_commit(row)
-                a = accounts.get(row.get("account"))
-                if a and row.get("credit", 0) > 0:
-                    a.consume_credit(row["credit"])
-
-    def run(self):
-        failed = False
-        while not self.stop.wait(1):
-            try:
-                self.observe()
-                self.publish()
-                failed = False
-            except Exception:
-                if not failed:
-                    self.p.log("[WARN] Go policy refresh failed; stale admissions will close")
-                failed = True
+    def tick(self):
+        self.observe()
+        self.publish()
 
     def close(self):
-        self.stop.set()
-        self.thread.join(6)
+        super().close()
         if self.renewal:
             self.renewal.join(32)

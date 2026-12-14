@@ -129,6 +129,11 @@ func (m mediaCall) reserveBudget(r *http.Request, price *mediaPrice, cost float6
 	if v.holds == nil {
 		v.holds = make(map[string]float64)
 	}
+	if d.standalone {
+		if err := m.diskMediaDaily(policy, v.holds[uid]+cost); err != nil {
+			return "", err
+		}
+	}
 	if price.Available != nil && v.spent[uid]+v.holds[uid]+cost > *price.Available+1e-9 {
 		return "", mediaFail(402, "account media budget exceeded")
 	}

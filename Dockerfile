@@ -32,8 +32,7 @@ RUN apk add --no-cache tzdata ca-certificates &&     cp /usr/share/zoneinfo/${TZ
 COPY wb_*.py dashboard.html ./
 COPY web/ ./web/
 COPY wb_webgateway/ ./wb_webgateway/
-# Python remains PID 1 and selects Python by default. WB_GATEWAY_ENGINE=go
-# opts into the supervised gateway without changing the image entry point.
+COPY docker-entrypoint.sh /app/
 COPY --from=gateway /wb-gateway /app/bin/wb-gateway
 COPY --from=tls-bridge /wb-tls-bridge /app/bin/wb-tls-bridge
 COPY tools/wb-tls-bridge/README.md /app/licenses/wb-tls-bridge/README.md
@@ -58,11 +57,4 @@ EXPOSE 8788
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','8788'), timeout=3)" || exit 1
 
-# Launch the proxy in the project's LAN mode: --lan listens on every interface
-# and forces an api key (generated once, persisted in ./accounts/settings.json
-# and printed in the startup log). Without it the container published port 8788
-# to the network while key checking stayed off.
-# No --port on purpose: the gateway already reads PORT from the environment
-# (default 8788), and the exec form cannot expand a variable. Keeping the exec
-# form leaves python as PID 1, so `docker stop` still delivers SIGTERM.
-CMD ["python", "-m", "wb_proxy", "--host", "0.0.0.0", "--lan"]
+CMD ["sh", "/app/docker-entrypoint.sh"]

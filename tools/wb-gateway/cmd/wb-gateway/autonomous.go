@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -55,22 +56,65 @@ func diskRevision(dir string) ([32]byte, error) {
 	if !localDirectory(dir) || !restoreClear(dir) {
 		return rev, errDiskPolicy
 	}
-	files, err := os.ReadDir(dir)
-	if err != nil {
+	return scanRevision(dir, nil)
+}
+
+type diskEntry struct {
+	info   os.FileInfo
+	digest [32]byte
+}
+
+func scanRevision(dir string, cache map[string]diskEntry) ([32]byte, error) {
+	var rev [32]byte
+	if !localDirectory(dir) || !restoreClear(dir) {
 		return rev, errDiskPolicy
 	}
 	h := sha256.New()
-	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".json") {
+	seen := map[string]bool{}
+	for _, sub := range []string{"", "raccoon", "codearts"} {
+		base := filepath.Join(dir, sub)
+		if _, e := os.Lstat(base); sub != "" && os.IsNotExist(e) {
 			continue
 		}
-		b, ok := localRead(filepath.Join(dir, f.Name()))
-		if !ok {
+		if !localDirectory(base) {
 			return rev, errDiskPolicy
 		}
-		name, data := sha256.Sum256([]byte(f.Name())), sha256.Sum256(b)
-		h.Write(name[:])
-		h.Write(data[:])
+		files, err := os.ReadDir(base)
+		if err != nil {
+			return rev, errDiskPolicy
+		}
+
+		for _, f := range files {
+			if !strings.HasSuffix(f.Name(), ".json") {
+				continue
+			}
+			file := filepath.Join(base, f.Name())
+			seen[file] = true
+			info, e := f.Info()
+			if e != nil || !info.Mode().IsRegular() {
+				return rev, errDiskPolicy
+			}
+			prev := cache[file]
+			data := prev.digest
+			if prev.info == nil || !os.SameFile(info, prev.info) || info.Size() != prev.info.Size() || !info.ModTime().Equal(prev.info.ModTime()) {
+				b, ok := localRead(file)
+				if !ok {
+					return rev, errDiskPolicy
+				}
+				data = sha256.Sum256(b)
+				if cache != nil {
+					cache[file] = diskEntry{info, data}
+				}
+			}
+			name := sha256.Sum256([]byte(filepath.Join(sub, f.Name())))
+			h.Write(name[:])
+			h.Write(data[:])
+		}
+	}
+	for f := range cache {
+		if !seen[f] {
+			delete(cache, f)
+		}
 	}
 	copy(rev[:], h.Sum(nil))
 	return rev, nil
@@ -85,17 +129,18 @@ func readDiskPolicy(dir string) (*deepPolicy, error) {
 	if !ok || !utf8.Valid(raw) || !unambiguousJSON(raw) {
 		return nil, errDiskPolicy
 	}
-	if err := diskSettings(raw, p); err != nil {
-		return nil, err
-	}
+	// Resolve concurrency once, after diskAccounts has excluded disabled,
+	// expired and otherwise unavailable accounts from the policy.
 	if p.localLimits(raw) != nil || diskAccounts(dir, raw, p) != nil {
 		return nil, errDiskPolicy
 	}
-	// This policy has no supervisor lease. Quotas roll over at local midnight.
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("WB_MAX_CONCURRENT_CHAT"))) {
-	case "auto", "pool", "dynamic":
-		p.Limit = max(32, len(p.Accounts))
+	if err := diskSettings(raw, p); err != nil {
+		return nil, err
 	}
+	if diskMedia(dir, raw, p) != nil || diskProviders(dir, raw, p) != nil {
+		return nil, errDiskPolicy
+	}
+	// This policy has no supervisor lease. Quotas roll over at local midnight.
 	p.ValidUntil = 0
 	p.Since = 0
 	p.local = newAutonomy(dir)
@@ -107,14 +152,24 @@ func readDiskPolicy(dir string) (*deepPolicy, error) {
 }
 
 type diskWatcher struct {
+	mu       sync.Mutex
 	dir      string
 	engine   *deepEngine
 	revision [32]byte
 	next     time.Time
+	cache    map[string]diskEntry
 }
 
 func (w *diskWatcher) reload(now time.Time) bool {
-	before, err := diskRevision(w.dir)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reloadLocked(now)
+}
+func (w *diskWatcher) reloadLocked(now time.Time) bool {
+	if w.cache == nil || !now.Before(w.next) {
+		w.cache = make(map[string]diskEntry)
+	}
+	before, err := scanRevision(w.dir, w.cache)
 	if err == nil {
 		if before == w.revision && now.Before(w.next) && w.engine.policy.Load().current() {
 			return true
@@ -165,7 +220,11 @@ func (w *diskWatcher) watch(ctx context.Context) {
 		if !ok || refreshing != nil {
 			continue
 		}
-		if uid := w.engine.renewDue(w.engine.policy.Load(), now.Unix()); uid != "" {
+		policy := w.engine.policy.Load()
+		if policy == nil {
+			continue
+		}
+		if uid := w.engine.renewDue(policy, now.Unix()); uid != "" {
 			refreshing = make(chan error, 1)
 			go func(done chan error) {
 				c, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -186,12 +245,16 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 	addr := flags.String("listen", "127.0.0.1:8799", "loopback endpoint")
 	dir := flags.String("accounts-dir", "accounts", "account directory")
 	usage := flags.String("usage-dir", "usage", "usage directory")
+	panel := flags.Bool("panel", false, "supervise a local Python management worker")
+	python := flags.String("python", "python", "Python executable")
+	root := flags.String("app-dir", ".", "application directory")
+	lan := flags.Bool("lan", false, "allow explicit wildcard binding")
 	initDB := flags.Bool("init-ledger", false, "initialize an empty usage directory")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *dir == "" || *usage == "" {
 		return errors.New("usage: --autonomous --accounts-dir DIR --usage-dir DIR --listen 127.0.0.1:8799 [--init-ledger]")
 	}
 	host, _, err := net.SplitHostPort(*addr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
+	if err != nil || (!net.ParseIP(host).IsLoopback() && !(host == "0.0.0.0" && *lan)) {
 		return errors.New("autonomous requires a loopback address")
 	}
 	accounts, e := filepath.Abs(*dir)
@@ -204,6 +267,25 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 		return errors.New("autonomous bind failed")
 	}
 	defer listener.Close()
+	// A fresh managed installation gets a random key. Never overwrite an
+	// existing or broken policy, even during concurrent startup.
+	if *panel {
+		file := filepath.Join(accounts, "settings.json")
+		if _, e := os.Lstat(file); os.IsNotExist(e) {
+			var secret [24]byte
+			if _, e := rand.Read(secret[:]); e != nil {
+				return errDiskPolicy
+			}
+			f, e := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if e != nil {
+				return errDiskPolicy
+			}
+			e = json.NewEncoder(f).Encode(map[string]string{"launcher_key": "wb-" + hex.EncodeToString(secret[:]), "usage_storage": "sqlite"})
+			if f.Close() != nil || e != nil {
+				return errDiskPolicy
+			}
+		}
+	}
 	// Validate inputs before taking the ledger epoch.
 	if _, err = readDiskPolicy(accounts); err != nil {
 		return err
@@ -233,7 +315,11 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 		return errors.New("random source unavailable")
 	}
 	epoch := hex.EncodeToString(id[:])
-	g := newGateway(bootstrap{Epoch: epoch, Internal: "http://127.0.0.1:1", NativeRoutes: []string{"chat", "responses", "messages"}, DrainMS: 30000})
+	var key [32]byte
+	if _, err = rand.Read(key[:]); err != nil {
+		return errors.New("random source unavailable")
+	}
+	g := newGateway(bootstrap{Epoch: epoch, Token: hex.EncodeToString(key[:]), Listen: listener.Addr().String(), Resident: true, LedgerPath: file, Version: version, Major: major, Minor: minor, Internal: "http://127.0.0.1:1", NativeRoutes: []string{"chat", "responses", "messages"}, DrainMS: 30000})
 	defer g.transport.CloseIdleConnections()
 	defer g.upstream.CloseIdleConnections()
 	g.deep, err = openDeep(file, epoch)
@@ -248,18 +334,36 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 		return errDiskPolicy
 	}
 	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if *panel {
+		appDir, err := filepath.Abs(*root)
+		if err != nil {
+			return errors.New("invalid application directory")
+		}
+		g.panel = &managedPanel{root: appDir, python: *python, accounts: accounts, usage: dbDir, watcher: &w, restart: make(chan struct{}, 1)}
+		closePanel, e := g.panel.start(c, g)
+		if e != nil {
+			cancel()
+			return e
+		}
+		defer closePanel()
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); w.watch(c) }()
 	defer func() { cancel(); <-stopped }()
 	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.URL.Path == "/health" {
 			p := g.deep.policy.Load()
-			healthy := p.current() && len(p.Accounts) > 0 && !g.deep.blocked.Load()
+			healthy := p.current() && (len(p.Accounts) > 0 || g.panel != nil) && !g.deep.blocked.Load()
 			rw.Header().Set("Content-Type", "application/json")
 			if !healthy {
 				rw.WriteHeader(503)
 			}
-			json.NewEncoder(rw).Encode(map[string]any{"ok": healthy, "engine": "go", "autonomous": true})
+			json.NewEncoder(rw).Encode(map[string]any{"ok": healthy, "engine": "go", "autonomous": true, "panel": g.panel != nil && g.panel.peer.Load() != nil})
+			return
+		}
+		if g.panel != nil && (panelPath(r.URL.Path) || panelCatalog(r)) {
+			g.panel.serve(rw, r)
 			return
 		}
 		if p := g.deep.policy.Load(); p == nil || len(p.Accounts) == 0 {
@@ -277,6 +381,7 @@ func runDisk(ctx context.Context, args []string, output io.Writer) error {
 	go func() { done <- srv.Serve(listener) }()
 	select {
 	case <-ctx.Done():
+	case <-g.stop:
 	case <-done:
 		return errors.New("autonomous listener stopped")
 	}

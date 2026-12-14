@@ -21,7 +21,8 @@ import (
 	"workbuddy2api-hub/wb-gateway/internal/ledger"
 )
 
-// One policy snapshot per admission. For managed mode the supervisor only
+// One policy snapshot per grant. Waiters reload it on publication. For
+// managed mode the supervisor only
 // publishes policy changes; no request or billing decision is sent to it.
 type deepPolicy struct {
 	zone         *time.Location
@@ -134,7 +135,12 @@ func (d *deepEngine) install(p *deepPolicy) bool {
 			return false
 		}
 	}
-	d.policy.Store(p)
+	if d.pool == nil {
+		// Policy-only engines have no waiters.
+		d.policy.Store(p)
+	} else {
+		d.pool.Publish(func() { d.policy.Store(p) })
+	}
 	return true
 }
 func (p *deepPolicy) denied(addr string) bool {
@@ -286,7 +292,12 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		g.hit("rejected", bucket)
 		nativeError(streamWriter{w}, bucket, code, false, msg)
 	}
-	if !p.current() || d.blocked.Load() {
+	valid := p.current()
+	if !valid && g.panel != nil && g.panel.watcher.reload(time.Now()) {
+		p = d.policy.Load()
+		valid = p.current()
+	}
+	if !valid || d.blocked.Load() {
 		reject(503, "Go policy or ledger unavailable")
 		return
 	}
@@ -369,60 +380,81 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	if probe != nil && probe.uid != "" {
 		owner = probe.uid
 	}
-	cfg := p.Config
-	cfg.Accounts = nil
-	for _, a := range p.Accounts {
-		if owner != "" && owner != a.UID {
-			continue
+	var cfg dispatch.Config
+	var input dispatch.Input
+	initialModel := model
+	initialAlias := p.Aliases[strings.ToLower(requested)]
+	load := func() (dispatch.Config, dispatch.Input, error) {
+		latest := d.policy.Load()
+		if latest != p {
+			// Rebuild all admission checks when settings change while waiting. Never
+			// reinterpret an already parsed model as a different alias or route.
+			if !latest.current() {
+				return dispatch.Config{}, dispatch.Input{}, dispatch.ErrPolicyUpdating
+			}
+			if latest.denied(r.RemoteAddr) || d.blocked.Load() ||
+				latest.Aliases[strings.ToLower(requested)] != initialAlias ||
+				routeName != "chat" && routeName != "responses" && !latest.Features[routeName] {
+				return dispatch.Config{}, dispatch.Input{}, errors.New("policy changed")
+			}
+			p = latest
 		}
-		if routeName == "embeddings" {
-			if a.Realm != "embeddings" {
+		model = initialModel
+		cfg = p.Config
+		cfg.Accounts = nil
+		for _, a := range p.Accounts {
+			if owner != "" && owner != a.UID {
 				continue
 			}
-			if source := p.EmbeddingRealms[a.UID]; source != "" {
-				a.Realm = source
-				a.UID = strings.TrimPrefix(a.UID, "embeddings:")
-			}
-			if model == "" && len(a.Models) > 0 {
-				model = a.Models[0]
-			}
-		} else if a.Realm == "embeddings" {
-			continue
-		} else if byRoute, ok := p.RouteModels[a.UID]; ok {
-			key := routeName
-			if chat {
-				key = "chat"
-			}
-			a.Models = byRoute[key]
-			if len(a.Models) == 0 {
+			if routeName == "embeddings" {
+				if a.Realm != "embeddings" {
+					continue
+				}
+				if source := p.EmbeddingRealms[a.UID]; source != "" {
+					a.Realm = source
+					a.UID = strings.TrimPrefix(a.UID, "embeddings:")
+				}
+				if model == "" && len(a.Models) > 0 {
+					model = a.Models[0]
+				}
+			} else if a.Realm == "embeddings" {
+				continue
+			} else if byRoute, ok := p.RouteModels[a.UID]; ok {
+				key := routeName
+				if chat {
+					key = "chat"
+				}
+				a.Models = byRoute[key]
+				if len(a.Models) == 0 {
+					continue
+				}
+			} else if !chat && (a.Realm == "codearts" || a.Realm == "raccoon") {
 				continue
 			}
-		} else if !chat && (a.Realm == "codearts" || a.Realm == "raccoon") {
-			continue
+			cfg.Accounts = append(cfg.Accounts, a)
 		}
-		cfg.Accounts = append(cfg.Accounts, a)
-	}
-	if p.local != nil {
-		cfg = p.local.filter(p, cfg)
-		cfg.Accounts, err = d.dailyAllowed(p, cfg.Accounts, model)
-		if err != nil {
-			reject(503, "daily usage unavailable")
-			return
+		if p.local != nil {
+			cfg = p.local.filter(p, cfg)
+			cfg.Accounts, err = d.dailyAllowed(p, cfg.Accounts, model)
+			if err != nil {
+				return dispatch.Config{}, dispatch.Input{}, errors.New("daily usage unavailable")
+			}
 		}
-	}
-	if model == "" {
-		model = routeName
-	}
-	realm := r.Header.Get("X-Realm")
-	if realm == "" {
-		realm = r.URL.Query().Get("realm")
-	}
-	if realm == "" {
-		realm = p.Default
-	}
-	input := dispatch.Input{Secret: secret, Model: model, Realm: realm, Session: r.Header.Get("X-Session-ID")}
-	if input.Session == "" {
-		input.Session = chatString(body["conversation_id"])
+		if model == "" {
+			model = routeName
+		}
+		realm := r.Header.Get("X-Realm")
+		if realm == "" {
+			realm = r.URL.Query().Get("realm")
+		}
+		if realm == "" {
+			realm = p.Default
+		}
+		input = dispatch.Input{Exclude: input.Exclude, Secret: secret, Model: model, Realm: realm, Session: r.Header.Get("X-Session-ID")}
+		if input.Session == "" {
+			input.Session = chatString(body["conversation_id"])
+		}
+		return cfg, input, nil
 	}
 	var remainingCredit float64
 	quota := func(id string) (int64, float64, error) {
@@ -467,7 +499,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	streaming, _ := body["stream"].(bool)
 	for {
 		var code int
-		lease, code, err = d.pool.Acquire(r.Context(), cfg, input, quota)
+		lease, code, err = d.pool.AcquireLive(r.Context(), load, quota)
 		if err != nil {
 			if started {
 				status = 429
@@ -509,10 +541,19 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			}
 		}
 		latest := d.policy.Load()
-		allowed := p.current() && latest.current()
+		allowed := p.current() && (latest == p || latest.current())
 		if allowed && latest.local != nil {
 			// An account can be revoked while a lease waits in the queue.
-			current := latest.local.filter(latest, latest.Config)
+			// Re-read only the leased credential here. The first selection already
+			// checked every candidate, and no other account can use this lease.
+			selected := latest.Config
+			selected.Accounts = nil
+			for _, candidate := range latest.Accounts {
+				if (candidate.UID == a.UID && candidate.Realm == a.Realm) || (candidate.Realm == "embeddings" && candidate.UID == "embeddings:"+a.UID && latest.EmbeddingRealms[candidate.UID] == a.Realm) {
+					selected.Accounts = append(selected.Accounts, candidate)
+				}
+			}
+			current := latest.local.filter(latest, selected)
 			current.Accounts, err = d.dailyAllowed(latest, current.Accounts, model)
 			if err != nil {
 				current.Accounts = nil

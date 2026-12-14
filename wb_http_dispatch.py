@@ -2,6 +2,7 @@
 
 from urllib.parse import urlparse, parse_qs
 import time
+import wb_chat_scheduling
 import wb_pool_scope
 import wb_settings
 
@@ -92,6 +93,10 @@ class GatewayDispatch:
         if path == "/auth/callback":
             # 小浣熊 OAuth 浏览器环回回调：不带面板会话，靠 state 匹配会话。
             return self._get_raccoon_oauth_callback(query)
+        if (getattr(getattr(self, "server", None), "managed_panel", False) is True
+                and path in ("/v1/models", "/models", "/v1/media/models", "/v1/media/tasks",
+                             "/v1/usage", "/v1/balance-summary") and not self._panel_ok()):
+            return self._error(401, "panel password required", "invalid_request_error")
         if self._is_panel_route(path) and not self._panel_ok():
             return self._error(401, "panel password required", "invalid_request_error")
         if path == app.MCP_PATH:
@@ -152,7 +157,7 @@ class GatewayDispatch:
         if path == "/usage/live":
             if not self._panel_ok():
                 return self._error(401, "panel password required", "invalid_request_error")
-            return self._json(200, app._live_usage.snapshot())
+            return self._json(200, wb_chat_scheduling.live(app))
         if path == "/usage/recent":
             return self._get_usage_recent(query)
         if path == "/accounts/credits/detail":
@@ -337,6 +342,8 @@ class GatewayDispatch:
             if not self._panel_ok():
                 return self._error(401, "panel password required", "invalid_request_error")
             return self._route_shutdown()
+        if path in ("/settings/gateway/restart-panel", "/settings/gateway/reload"):
+            return self._managed_panel_action(path.rsplit("/", 1)[1])
         if path == "/settings/gateway/selftest":
             import wb_gateway_selftest
             return wb_gateway_selftest.handle(self, app._GATEWAY_MANAGER)

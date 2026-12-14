@@ -299,7 +299,7 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
     def pick_account():
         """按当前 exclude/busy 选一个账号，并占住它的在飞名额。
 
-        名额上限关闭时 account_slot_acquire 恒真且不记账，这里与改动前完全等价。
+        即使不限额也追踪在途请求，确保运行中调低上限时计数准确。
         """
         nonlocal busy
         while True:
@@ -311,7 +311,7 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
             candidate = texts.pick_for_session(**kwargs) if texts else None
             if candidate is None:
                 return None
-            if app.account_slot_acquire(candidate):
+            if app.account_slot_acquire(candidate, track_unlimited=True):
                 return candidate
             busy.add(candidate.uid)
             if len(busy) >= max(1, total):
@@ -353,12 +353,12 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                 # 否则下一轮开头的统一归还就会释放一个从未占过的名额。固定账号没有
                 # 「换一个」的余地，所以名额被占满时短暂等待，等不到就报池子忙。
                 if account is not None:
-                    got = app.account_slot_acquire(account)
+                    got = app.account_slot_acquire(account, track_unlimited=True)
                     waited = 0.0
                     while not got and waited < app.ACCOUNT_SLOT_WAIT_MAX:
                         time.sleep(0.05)
                         waited += 0.05
-                        got = app.account_slot_acquire(account)
+                        got = app.account_slot_acquire(account, track_unlimited=True)
                     if not got:
                         busy.add(account.uid)
                         account = None
@@ -368,12 +368,12 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                 # 令牌刷新后的原地重试同样是「固定账号」：占不到名额就等，等不到
                 # 就放弃这一次尝试，不能凭空释放一个没占过的名额。
                 if account is not None:
-                    got = app.account_slot_acquire(account)
+                    got = app.account_slot_acquire(account, track_unlimited=True)
                     waited = 0.0
                     while not got and waited < app.ACCOUNT_SLOT_WAIT_MAX:
                         time.sleep(0.05)
                         waited += 0.05
-                        got = app.account_slot_acquire(account)
+                        got = app.account_slot_acquire(account, track_unlimited=True)
                     if not got:
                         busy.add(account.uid)
                         account = None

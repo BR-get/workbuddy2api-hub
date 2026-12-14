@@ -7,6 +7,7 @@ import shutil
 import sys
 import threading
 import time
+import wb_chat_scheduling
 import wb_accounts
 import wb_activity
 import wb_codearts
@@ -127,6 +128,23 @@ class ManagementRoutes:
         return self._json(200, {"ok": True, "mode": "web",
                                 "url": "/dashboard?tab=logs", "visible": False})
 
+    def _managed_panel_action(self, action):
+        if not self._panel_ok():
+            return self._error(401, "panel password required", "invalid_request_error")
+        control = app._HYBRID_CONTROL
+        if not getattr(control, "managed_panel", False):
+            return self._error(409, "managed_panel_required", "invalid_request_error")
+        payload = self._payload_or_error()
+        if payload is None:
+            return
+        if payload:
+            return self._error(400, "expected an empty object", "invalid_request_error")
+        try:
+            control.panel_action(action)
+        except Exception:
+            return self._error(503, "gateway_unavailable")
+        return self._json(200, {"ok": True})
+
     def _gateway_panel(self, write):
         if not self._panel_ok():
             return self._error(401, "panel password required", "invalid_request_error")
@@ -158,7 +176,12 @@ class ManagementRoutes:
             sup = app._HYBRID_SUPERVISOR
             if sup is not None:
                 try:
-                    sup.shutdown()
+                    if getattr(sup.control, "managed_panel", False):
+                        # Only the explicit authenticated shutdown button can
+                        # request a full drain. Worker EOF/restart never does.
+                        sup.control.drain_go(30)
+                    else:
+                        sup.shutdown()
                 finally:
                     app.flush_log_channel(0.5)
                 return
@@ -665,6 +688,8 @@ class ManagementRoutes:
                 "settings_corrupt",
             )
         try:
+            if "chat_concurrency" in payload:
+                return wb_chat_scheduling.save(app, self, payload)
             if "usage_db_upgrade" in payload:
                 choice = payload["usage_db_upgrade"]
                 if len(payload) != 1 or not isinstance(choice, bool):

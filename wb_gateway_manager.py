@@ -3,6 +3,7 @@ import os
 import threading
 import time
 
+import wb_chat_scheduling
 import wb_gateway_supervisor as supervisor
 import wb_gateway_stats
 import wb_ledger
@@ -48,6 +49,8 @@ class Manager:
         self.started = time.monotonic()
 
     def binary(self):
+        if os.environ.get("WB_GO_PARENT") == "1":
+            return True
         binary = supervisor.locate_gateway_binary(os.path.dirname(os.path.abspath(self.p.__file__)))
         return bool(binary and os.access(binary, os.X_OK))
 
@@ -95,7 +98,7 @@ class Manager:
                       pending=(saved["mode"] != status["running"] or
                                (saved["mode"] == "native" and set(saved["routes"]) != set(status["routes"]))),
                       fallback=self.fallback(), fallback_override="WB_GATEWAY_FALLBACK_PYTHON" in os.environ,
-                      runtime=runtime, ledger=counts, live=self.p._live_usage.snapshot(),
+                      runtime=runtime, ledger=counts, live=wb_chat_scheduling.live(self.p, runtime),
                       processes=self.stats.sample(child))
         return status
 

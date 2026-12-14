@@ -31,6 +31,7 @@ docs/hybrid/Report-M4-panel.md
 docs/hybrid/Report-M9-M15.md
 docs/hybrid/Report-M16-M20.md
 docs/hybrid/Report-M20.1.md
+docs/hybrid/Report-M20.5.md
 dashboard.html
 console_tail.py
 ops/aliyun/install-updater.sh
@@ -91,6 +92,7 @@ wb_classic_web.py
 wb_gateway_cli.py
 wb_gateway_logging.py
 wb_gateway_utils.py
+wb_chat_scheduling.py
 wb_http_access.py
 wb_http_auth.py
 wb_http_cache.py

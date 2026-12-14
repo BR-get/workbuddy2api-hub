@@ -279,20 +279,19 @@ def gateway_hint(status, message):
     return ""
 
 
-def account_slot_acquire(account, limit=None):
+def account_slot_acquire(account, limit=None, *, track_unlimited=False):
     """给这个账号占一个在飞名额。回传 True 表示占到了。
 
-    上限 <= 0（默认）时永远回传 True 且不记账：关闭状态下这条路径不产生任何
-    状态，也就不可能有泄漏。`limit` 由调用方在读设置时算好传进来，避免同一次
-    请求里「占名额时开关是开的、还名额时已经关了」这种不一致。
+    上限为 0 时默认不记账。真实上游请求仍记录占用数，让面板开启限额时
+    能识别尚未结束的请求。调用方须在响应关闭时归还名额。
     """
     if limit is None:
         limit = wb_settings.account_max_concurrent(app.ACCOUNTS_DIR)
-    if limit <= 0:
+    if limit <= 0 and not track_unlimited:
         return True
     with app._ACCOUNT_INFLIGHT_LOCK:
         current = app._ACCOUNT_INFLIGHT.get(account.uid, 0)
-        if current >= limit:
+        if limit > 0 and current >= limit:
             return False
         app._ACCOUNT_INFLIGHT[account.uid] = current + 1
         return True
@@ -352,7 +351,9 @@ def bind_account_slot_to_response(response, account):
 
 
 def account_inflight_snapshot():
-    """{uid: 在飞数}，面板与测试用。"""
+    """Preserve the public empty snapshot when per-account limits are off."""
+    if not wb_settings.account_max_concurrent(app.ACCOUNTS_DIR):
+        return {}
     with app._ACCOUNT_INFLIGHT_LOCK:
         return dict(app._ACCOUNT_INFLIGHT)
 

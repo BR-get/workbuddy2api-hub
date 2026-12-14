@@ -272,9 +272,10 @@ class HybridSupervisor(object):
 
         policy = None
         if os.environ.get("WB_GATEWAY_DEEP") == "1":
-            from wb_gateway_policy import Publisher
             self.control.independent = True
-            policy = Publisher(self.control)
+            if peer is None or not peer.managed:
+                from wb_gateway_policy import Publisher
+                policy = Publisher(self.control)
         elif self.native_routes:
             self.control.enable_native()
             cleanup.callback(self.control.native.close)
@@ -322,8 +323,14 @@ class HybridSupervisor(object):
             bootstrap["ledger_path"] = os.path.abspath(policy.db.file)
         if peer:
             self.proc = peer
-            peer.attach(self.control, policy.db.file)
-            cleanup.callback(self._drain_resident, peer)
+            peer.attach(self.control, wb_ledger.store(proxy.USAGE_LOG).file)
+            if peer.managed:
+                from wb_gateway_policy import UsageObserver
+                observer = UsageObserver(self.control)
+                observer.thread.start()
+                cleanup.callback(observer.close)
+            else:
+                cleanup.callback(self._drain_resident, peer)
         else:
             cleanup.callback(self._stop_child)
             try:
@@ -371,6 +378,10 @@ class HybridSupervisor(object):
         manager = vars(proxy).get("_GATEWAY_MANAGER")
         if manager is not None:
             manager.attach(self.internal_server, self.native_routes)
+        if peer and peer.managed:
+            if peer.poll() is not None:
+                return
+            print("WB_PANEL_READY=127.0.0.1:%d" % internal_port, file=sys.__stdout__, flush=True)
         status_file = os.environ.get("WB_GATEWAY_TEST_STATUS_FILE")
         if status_file:
             publisher = threading.Thread(
@@ -390,6 +401,8 @@ class HybridSupervisor(object):
         proxy.log(f"dashboard  : http://{args.host}:{args.port}/")
 
         while not self._stopping():
+            if peer and peer.managed and peer.poll() is not None:
+                return
             if self.proc.poll() is not None or not srv_thread.is_alive():
                 proxy.log("[ERROR] gateway exited unexpectedly", level="ERROR")
                 raise SystemExit(1)
@@ -418,6 +431,8 @@ def serve_hybrid(args, proxy_mod):
         )
         return proxy_mod._serve_forever_python(args)
 
+    if os.environ.get("WB_GO_PARENT") == "1":
+        return HybridSupervisor(args, proxy_mod, None, native_routes).serve()
     binary = locate_gateway_binary(os.path.dirname(os.path.abspath(proxy_mod.__file__)))
     if not binary:
         msg = "wb-gateway binary not found (build tools/wb-gateway or set WB_GATEWAY_BIN)"

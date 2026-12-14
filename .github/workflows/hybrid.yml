@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - name: Build a local image
         run: docker build --platform linux/${{ matrix.arch }} -t wb-hybrid:test .
-      - name: Check default Python and opt-in Go health without external networking
+      - name: Check Python rollback and default Go parent health without external networking
         shell: bash
         run: |
           set -euo pipefail
@@ -84,7 +84,7 @@ jobs:
           trap 'cleanup; docker volume rm "$accounts" "$usage" >/dev/null' EXIT
           for engine in python go python; do
             options=()
-            if [[ "$engine" == go ]]; then options+=(-e WB_GATEWAY_ENGINE=go); fi
+            if [[ "$engine" == python ]]; then options+=(-e WB_GATEWAY_ENGINE=python); fi
             cid=$(docker run -d --network none --health-interval 2s \
               -v "$accounts:/app/accounts" -v "$usage:/app/usage" --tmpfs /app/subbridge-data \
               -e PORT=18080 -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 \
@@ -116,19 +116,15 @@ jobs:
           gateway = pathlib.Path("/app/bin/wb-gateway")
           assert os.access(gateway, os.X_OK)
           if engine == "go":
-              # The supervisor publishes status asynchronously after readiness.
-              for _ in range(50):
-                  if status.exists():
-                      snapshot = json.loads(status.read_text())
-                      if snapshot.get("active_engine") == "go" and snapshot.get("ok"):
-                          assert snapshot["mode"] == "native"
-                          assert set(snapshot["native_routes"]) == {"chat", "responses", "messages"}
-                          assert snapshot["outbound_errors"] == 0
-                          assert pathlib.Path(f"/proc/{snapshot['generation']}/exe").samefile(gateway)
-                          break
-                  time.sleep(0.1)
+              assert pathlib.Path("/proc/1/exe").samefile(gateway)
+              for _ in range(100):
+                  with urllib.request.urlopen("http://127.0.0.1:18080/health",timeout=3) as r:
+                      snapshot=json.load(r)
+                  if snapshot.get("autonomous") and snapshot.get("panel"):
+                      break
+                  time.sleep(.2)
               else:
-                  raise RuntimeError("Go supervisor did not confirm a healthy gateway")
+                  raise RuntimeError("management worker did not become ready")
           else:
               assert not status.exists()
               assert not any(p.resolve() == gateway for p in pathlib.Path("/proc").glob("[0-9]*/exe"))

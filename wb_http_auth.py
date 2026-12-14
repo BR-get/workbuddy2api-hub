@@ -65,6 +65,10 @@ class RequestAuth:
         # so the browser never has to keep the API key in localStorage.
         if self._panel_ok():
             return True
+        if getattr(getattr(self, 'server', None), 'managed_panel', False) is True:
+            # Inference keys belong to the Go listener. Never fall through
+            # to Python's unconfigured local mode in the private worker.
+            return False
         self.key_entry = app.identify_key(self._supplied_key())
         if self.key_entry:
             return True

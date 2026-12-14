@@ -15,6 +15,7 @@ import (
 )
 
 type gateway struct {
+	panel                                         *managedPanel
 	history                                       responseHistory
 	deep                                          *deepEngine
 	outboundActive, outboundCalls, outboundErrors uint64

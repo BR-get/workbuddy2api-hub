@@ -1,6 +1,8 @@
 import re
 import base64
+from contextlib import contextmanager, nullcontext
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -1065,6 +1067,24 @@ def _package_expire_epoch(package):
         return None
 
 
+@contextmanager
+def _managed_account_lock(directory, uid):
+    """Serialize panel writes with diskRefresh in the Go parent."""
+    digest = hashlib.sha256(uid.encode("utf-8")).hexdigest()
+    path = os.path.join(directory, ".wb-refresh-" + digest + ".lock")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    # Go opens the sidecar with share mode zero on Windows. Keeping this
+    # handle open excludes that writer in either acquisition order.
+    fd = os.open(path, flags, 0o600)
+    try:
+        if os.name != "nt":
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
 class Account(object):
     def __init__(self, data, path=None):
         data = data or {}
@@ -1642,7 +1662,25 @@ class Account(object):
                 "limit": data.get("limitNum"),
                 "cycle_end": data.get("cycleEndTime")}
 
-    def save(self, directory):
+    def _sync_managed_credential(self, path):
+        # New imports have no previous file binding. For an existing binding,
+        # keep Go's latest rotation when saving an unrelated panel preference.
+        if not self.path or self.is_api_key:
+            return
+        with open(path, encoding="utf-8-sig") as source:
+            data = json.load(source)
+        if data.get("uid") != self.uid or not data.get("accessToken"):
+            raise ValueError("managed account changed")
+        if (self.access_token, self.refresh_token) != (data["accessToken"], data.get("refreshToken", "")):
+            self.access_token = data["accessToken"]
+            self.refresh_token = data.get("refreshToken", "")
+            self.expires_at = normalize_epoch(data.get("expiresAt")) or jwt_exp(self.access_token)
+            self.refresh_revoked = bool(data.get("refreshRevoked"))
+            self.last_auth_error = data.get("lastAuthError") or ""
+            self.last_auth_error_at = data.get("lastAuthErrorAt") or 0
+            self.token_expired = self.auth_failed_401 = False
+
+    def save(self, directory, *, replace_credentials=False):
         os.makedirs(directory, exist_ok=True)
         safe_uid = re.sub(r"[^A-Za-z0-9_-]", "_", str(self.uid or "")).strip("_ ")
         name = (safe_uid or uuid.uuid4().hex) + ".json"
@@ -1653,7 +1691,16 @@ class Account(object):
         # same account used to share "<uid>.json.tmp", so one could truncate
         # the file the other was still writing and the loser's os.replace()
         # then failed with ENOENT.
-        with self._save_lock:
+        managed = os.environ.get("WB_GO_PARENT") == "1"
+        if managed and self.path:
+            bound = os.path.abspath(self.path)
+            if (os.path.dirname(bound) != os.path.abspath(directory)
+                    or os.path.islink(bound) or not bound.endswith(".json")):
+                raise ValueError("invalid managed account path")
+            path = bound
+        with self._save_lock, (_managed_account_lock(directory, self.uid) if managed else nullcontext()):
+            if managed and not replace_credentials:
+                self._sync_managed_credential(path)
             tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
             try:
                 payload = self.to_dict()
@@ -1681,7 +1728,11 @@ class Account(object):
 
     def delete(self):
         if self.path and os.path.exists(self.path):
-            os.remove(self.path)
+            if os.environ.get("WB_GO_PARENT") == "1":
+                with _managed_account_lock(os.path.dirname(self.path), self.uid):
+                    os.remove(self.path)
+            else:
+                os.remove(self.path)
 
     def reserve_blocked(self, model=None):
         """True when the low-credit guard should keep this account off `model`.
@@ -2550,6 +2601,9 @@ class Account(object):
             return self._refresh_locked()
 
     def _refresh_locked(self):
+        # Only the Go owner may rotate the credential, including during manual probes.
+        if os.environ.get("WB_GO_PARENT") == "1":
+            return False
         if self.is_api_key:
             # 静态 Key 无法 refresh（refresh 端点只认 OAuth 设备流）。返回
             # False 而不是把 token_expired 置 True：这类账号按定义就是长期
@@ -5046,7 +5100,11 @@ class AccountPool(object):
                 self.accounts[self.accounts.index(existing)] = account
             else:
                 self.accounts.append(account)
-            account.save(self.dir)
+            if os.environ.get("WB_GO_PARENT") == "1":
+                # An explicit login/import intentionally replaces the old tokens.
+                account.save(self.dir, replace_credentials=True)
+            else:
+                account.save(self.dir)
             self.apply_proxy_slots()
             self.apply_reserve_credits()
             self.apply_expiring_window()

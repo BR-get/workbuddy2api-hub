@@ -45,13 +45,13 @@ import secrets
 # request gets its own thread, so an unbounded pool lets a handful of slow
 # clients pin hundreds of threads and the memory behind them. Bound the number
 # of chat/responses requests in flight; dashboard and management calls are not
-# affected. Excess callers wait briefly, then get a 503 instead of queueing
+# affected. Excess callers wait briefly, then get a 429 instead of queueing
 # forever.
 #
 # The ceiling is a fixed 32 by default, which has nothing to do with how many
 # accounts the pool holds: a 200-account gateway and a 5-account gateway share
 # it. Set WB_MAX_CONCURRENT_CHAT=auto to size it from the pool instead - one
-# slot per ready account, never below 32. See resize_chat_slots().
+# slot per ready account, never below 32. The panel may override these defaults.
 _CHAT_SLOTS_ENV = os.environ.get("WB_MAX_CONCURRENT_CHAT", "32").strip().lower()
 CHAT_SLOTS_AUTO = _CHAT_SLOTS_ENV in ("auto", "pool", "dynamic")
 CHAT_SLOTS_FLOOR = 32
@@ -59,7 +59,15 @@ try:
     MAX_CONCURRENT_CHAT = CHAT_SLOTS_FLOOR if CHAT_SLOTS_AUTO else int(_CHAT_SLOTS_ENV)
 except ValueError:
     MAX_CONCURRENT_CHAT = CHAT_SLOTS_FLOOR
-CHAT_SLOT_WAIT_SECONDS = float(os.environ.get("WB_CHAT_SLOT_WAIT", 30))
+import threading
+try:
+    CHAT_SLOT_WAIT_SECONDS = float(os.environ.get("WB_CHAT_SLOT_WAIT", 30))
+    if not 0 <= CHAT_SLOT_WAIT_SECONDS <= threading.TIMEOUT_MAX:
+        CHAT_SLOT_WAIT_SECONDS = 30.0
+except ValueError:
+    CHAT_SLOT_WAIT_SECONDS = 30.0
+CHAT_ENV_LIMIT = max(1, MAX_CONCURRENT_CHAT)
+CHAT_ENV_WAIT = CHAT_SLOT_WAIT_SECONDS
 import socket
 import sys
 if __name__ == "__main__":
@@ -71,7 +79,6 @@ if __name__ == "__main__":
     _main_mod = sys.modules.get(__name__)
     if _main_mod is not None and getattr(_main_mod, "__dict__", None) is globals():
         sys.modules.setdefault("wb_proxy", _main_mod)
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -544,7 +551,16 @@ def running_version():
 
 
 def main():
+    managed = os.environ.get("WB_GO_PARENT") == "1"
+    if managed:
+        # Reserve the pipe for the single authenticated worker-ready announcement.
+        sys.stdout = sys.stderr
     args = _parse_cli_args()
+    if managed and (os.environ.get("WB_RESIDENT_WORKER") != "1"
+                    or os.environ.get("WB_GATEWAY_DEEP") != "1"
+                    or args.gateway_engine != "go" or not args.accounts_dir or not args.usage_dir
+                    or args.probe_only):
+        raise SystemExit("invalid managed panel launch")
     _apply_cli_overrides(args)
     if args.probe_only:
         # 启动脚本先在本机窗口里跑一次这个检查再拉起了。静默模式下服务进程是
@@ -562,9 +578,10 @@ def main():
                               tag="media"))
     except Exception:
         pass
-    if _report_first_run(args):
+    if not managed and _report_first_run(args):
         return
-    _log_startup_summary(args, api_key_generated)
+    if not managed:
+        _log_startup_summary(args, api_key_generated)
     _serve_forever(args)
 
 
@@ -598,6 +615,7 @@ def _apply_cli_overrides(args):
 def _bootstrap_runtime(args):
     global POOL, ACCOUNTS_DIR, API_KEY, SYSTEM_PROMPT
     global API_KEY_FILE_SET, SCHEDULER, LOG_STORE
+    managed = os.environ.get("WB_GO_PARENT") == "1"
     api_key_generated = False
     API_KEY = args.api_key
     SYSTEM_PROMPT = args.system_prompt
@@ -632,7 +650,7 @@ def _bootstrap_runtime(args):
     # LAN mode must not ship a known key: the gateway spends the account's own
     # upstream quota, so a guessable default lets anyone on the network drain
     # it. Generate one on first use, persist it, and reuse it afterwards.
-    if args.lan and not API_KEY:
+    if args.lan and not API_KEY and not managed:
         try:
             API_KEY, api_key_generated = wb_settings.ensure_launcher_key(ACCOUNTS_DIR)
         except wb_settings.SettingsCorrupt as exc:
@@ -670,27 +688,29 @@ def _bootstrap_runtime(args):
     # 26 积分/秒的上界起算。
     if wb_ledger.store(USAGE_LOG):
         USAGE_DB.keep_open()
-        USAGE_DB.bind_media(wb_media_tasks.default_out_dir())
+        if not managed:
+            USAGE_DB.bind_media(wb_media_tasks.default_out_dir())
     load_media_prices()
-    backfill_media_prices()
+    if not managed:
+        backfill_media_prices()
     POOL = wb_accounts.AccountPool(ACCOUNTS_DIR, log=log)
     POOL.load()
     POOL.apply_proxy_slots()
     _bind_pools()
     apply_reserve_credits()
-    # WB_MAX_CONCURRENT_CHAT=auto: size the chat ceiling from the pool that was
-    # just loaded. Runs before the listener exists, so no request can hold a
-    # slot yet and the semaphore swap is safe.
-    resize_chat_slots(TEXTS.count_ready() if TEXTS else 0)
+    import wb_chat_scheduling
+    wb_chat_scheduling.initialize(_management_runtime)
     apply_daily_guards()
     load_persisted_realm()
     global SCHEDULER
     from wb_scheduler import Scheduler
     SCHEDULER = Scheduler(POOL)
-    SCHEDULER.start()
+    if not managed:
+        SCHEDULER.start()
     # 目录兜底：每天至少从上游 API 取一次（活跃使用的部署里 300s 缓存早就
     # 刷得更新，这个线程只兜长时间没人访问 / 一直吃缓存文件或内置快照）。
-    start_catalog_daily()
+    if not managed:
+        start_catalog_daily()
     global PRICING
     # The policy table and its timeline live beside the usage log, so one
     # volume carries both and the request references resolve locally.
@@ -702,13 +722,15 @@ def _bootstrap_runtime(args):
     # master switch off its loop simply parks without fetching.
     PRICING = wb_pricing.PriceRefresher(
         wb_settings.pricing_refresh_minutes(ACCOUNTS_DIR))
-    PRICING.start()
+    if not managed:
+        PRICING.start()
     # Credit balances back the expiring-credits dispatch preference, and only
     # the sign-in / daily-activity tasks used to refresh them. The refresher
     # keeps them current in the background so no request pays for a lookup.
     global CREDITS_REFRESHER
     CREDITS_REFRESHER = wb_accounts.CreditsRefresher(POOL)
-    CREDITS_REFRESHER.start()
+    if not managed:
+        CREDITS_REFRESHER.start()
     global UPDATES
     # Release discovery only: the checker asks GitHub what the newest stable
     # release is and reports it. It never downloads, replaces or restarts
@@ -718,7 +740,8 @@ def _bootstrap_runtime(args):
         settings_dir=ACCOUNTS_DIR,
         log=lambda msg: add_log_entry("[更新] %s" % msg, tag="update"),
     )
-    UPDATES.start()
+    if not managed:
+        UPDATES.start()
     return api_key_generated
 
 

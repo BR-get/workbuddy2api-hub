@@ -36,7 +36,7 @@ def _count(value):
     return value
 
 
-_COUNTERS = ("deep_active", "deep_settled", "outbound_active", "outbound_calls", "outbound_errors", "inflight", "in_flight", "queued", "native_attempts", "settlement_failures",
+_COUNTERS = ("deep_chat_active", "deep_chat_limit", "deep_queued", "deep_active", "deep_settled", "outbound_active", "outbound_calls", "outbound_errors", "inflight", "in_flight", "queued", "native_attempts", "settlement_failures",
              "goroutines", "connections_new", "connections_reused", "ipc_calls",
              "ipc_errors", "ipc_latency_ms", "ipc_latency_max_ms")
 _LABELS = {
@@ -95,6 +95,7 @@ class GatewayControl:
         self._timings = {"prepare": [0, 0], "finish": [0, 0]}
         self.native = None
         self.independent = False
+        self.managed_panel = False
 
     def probe_account(self, account, model):
         from wb_gateway_selftest import account_probe
@@ -135,6 +136,21 @@ class GatewayControl:
         finally:
             conn.close()
 
+    def panel_action(self, action):
+        if not self.managed_panel or action not in ("reload", "restart-panel"):
+            raise ValueError("unsupported gateway action")
+        result = self._admin("/" + action, 5, {"epoch": self.epoch})
+        if result.get("epoch") != self.epoch:
+            raise ValueError("gateway epoch mismatch")
+
+    def reload_settings(self):
+        try:
+            self.panel_action("reload")
+            return True
+        except (OSError, http.client.HTTPException, ValueError, RecursionError):
+            self.proxy.log("Go settings reload pending", level="WARN")
+            return False
+
     def drain_go(self, timeout):
         self._admin("/drain", timeout + 1, {
             "epoch": self.epoch, "timeout_ms": max(1, int(timeout * 1000)),
@@ -158,6 +174,12 @@ class GatewayControl:
                 if data.get("version", self.go_version) != self.go_version:
                     raise ValueError("gateway version mismatch")
                 metrics = _metrics(data)
+                if data.get("managed_panel") is True:
+                    if type(data.get("panel_healthy")) is not bool:
+                        raise ValueError("invalid panel health")
+                    metrics.update(managed_panel=True, panel_healthy=data["panel_healthy"],
+                                   panel_pid=_count(data.get("panel_pid")),
+                                   panel_restarts=_count(data.get("panel_restarts")))
                 if type(data.get("draining", False)) is not bool or data.get("active_engine") != "go":
                     raise ValueError("invalid gateway status")
             except (OSError, http.client.HTTPException, ValueError, RecursionError):

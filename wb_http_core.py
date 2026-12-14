@@ -140,7 +140,8 @@ class HttpTransport:
             return
         if not self.parse_request():
             return
-        if app._HYBRID_SUPERVISOR is not None and self.server is app._HYBRID_SUPERVISOR.internal_server:
+        if (getattr(self.server, "managed_panel", False) is True or
+                app._HYBRID_SUPERVISOR is not None and self.server is app._HYBRID_SUPERVISOR.internal_server):
             if not self._accept_hybrid_request():
                 self.close_connection = True
                 self.send_error(404)

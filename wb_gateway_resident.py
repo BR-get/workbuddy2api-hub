@@ -31,6 +31,16 @@ class Peer:
     def __init__(self):
         self.info = json.loads(sys.stdin.buffer.readline(65536))
         self.pid = self.info["pid"]
+        self.managed = os.environ.get("WB_GO_PARENT") == "1"
+        if self.managed:
+            from wb_gateway_control import GATEWAY_VERSION, _admin_port
+            _admin_port(self.info.get("admin"))
+            if ("socket" in self.info or self.info.get("version") != GATEWAY_VERSION
+                    or type(self.pid) is not int or self.pid <= 0
+                    or any(not isinstance(v, str) or not v.isascii() or not v.isprintable()
+                           or not v.strip() or v != v.strip()
+                           for v in (self.info.get("ipc_token"), self.info.get("epoch")))):
+                raise ValueError("invalid Go parent handshake")
         self.lost = threading.Event()
         threading.Thread(target=self.watch, daemon=True).start()
 
@@ -44,6 +54,11 @@ class Peer:
         return 1 if self.lost.is_set() else None
 
     def server(self, proxy):
+        if self.managed:
+            server = proxy.GatewayServer(("127.0.0.1", 0), proxy.Handler)
+            # Keep checking even on a keep-alive connection during teardown.
+            server.managed_panel = True
+            return server
         spec = self.info["socket"]
         sock = socket.fromshare(base64.b64decode(spec)) if os.name == "nt" else socket.socket(fileno=spec)
         addr = sock.getsockname()
@@ -60,11 +75,13 @@ class Peer:
         b = self.info
         if not os.path.samefile(ledger, b["ledger_path"]):
             raise RuntimeError("ledger path mismatch")
+        control.managed_panel = self.managed
         control.go_version = b["version"]
         control.go_admin_url = b["admin"]
         control.ready_event.set()
         status = control._admin("/status", 3)
-        if not status.get("independent") or status.get("version") != control.go_version:
+        if (status.get("independent") is not True or status.get("version") != control.go_version
+                or self.managed and status.get("managed_panel") is not True):
             raise RuntimeError("resident version mismatch")
 
 

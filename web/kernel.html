@@ -1,7 +1,19 @@
         <div class="kp-head"><h2 class="tw-section-title">网关内核 <em id="kernelState" role="status">读取中</em></h2>
           <div class="kp-tools"><span id="kernelUpdated"></span><button type="button" id="kernelRefresh">刷新</button></div>
         </div>
-        <div class="kp-summary"><div><span>当前运行</span><strong id="kernelRunning">—</strong><small id="kernelRunningRoutes" hidden></small></div><div><span>已保存</span><strong id="kernelSaved">—</strong><small id="kernelSavedRoutes" hidden></small></div><div><span>用量账本</span><strong id="kernelStore">—</strong></div><div><span>运行时长</span><strong id="kernelUptime">—</strong></div></div>
+        <div class="kp-summary">
+          <div><span>当前运行</span><strong id="kernelRunning">—</strong><small id="kernelGoPid" hidden></small><small id="kernelRunningRoutes" hidden></small></div>
+          <div id="kernelSavedBox"><span>已保存</span><strong id="kernelSaved">—</strong><small id="kernelSavedRoutes" hidden></small></div>
+          <div id="kernelPanelBox" hidden><span>Python 管理子进程</span><strong id="kernelPanelHealth">—</strong><small id="kernelPanelPid"></small></div>
+          <div id="kernelRestartBox" hidden><span>管理面板重启次数</span><strong id="kernelPanelRestarts">—</strong></div>
+          <div><span>用量账本</span><strong id="kernelStore">—</strong></div>
+          <div id="kernelUptimeBox"><span>运行时长</span><strong id="kernelUptime">—</strong></div>
+        </div>
+        <div id="kernelManaged" class="kp-actions" hidden>
+          <span id="kernelManagedStatus" role="status" aria-live="polite"></span>
+          <button type="button" id="kernelReload" disabled>重新加载配置</button>
+          <button type="button" id="kernelRestartPanel" disabled>重启管理面板</button>
+        </div>
         <div id="kernelNotice" class="kp-notice" role="status" hidden></div>
         <fieldset id="kernelModes" disabled>
           <legend>选择内核</legend>
@@ -11,4 +23,4 @@
           </div>
           <label class="kp-fallback"><input id="kernelFallback" type="checkbox">Go 异常退出时自动切回 Python，不重放已发出的请求</label>
         </fieldset>
-        <div class="kp-actions"><span id="kernelHint" role="status"></span><button type="button" id="kernelSave" disabled>仅保存</button><button type="button" class="primary" id="kernelApply" disabled>保存并切换</button></div>
+        <div class="kp-actions" id="kernelSwitchActions"><span id="kernelHint" role="status"></span><button type="button" id="kernelSave" disabled>仅保存</button><button type="button" class="primary" id="kernelApply" disabled>保存并切换</button></div>

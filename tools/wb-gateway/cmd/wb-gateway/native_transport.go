@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -223,10 +224,14 @@ type proxyContextKey struct{}
 
 func withUpstreamProxy(ctx context.Context, raw string) (context.Context, bool) {
 	if raw == "" {
+		// A direct hop must not inherit a proxy from a parent request.
+		if u, _ := ctx.Value(proxyContextKey{}).(*url.URL); u != nil {
+			ctx = context.WithValue(ctx, proxyContextKey{}, (*url.URL)(nil))
+		}
 		return ctx, true
 	}
 	proxy, err := url.Parse(raw)
-	if err != nil || proxy.Hostname() == "" {
+	if err != nil || proxy.Hostname() == "" || proxy.RawQuery != "" || proxy.ForceQuery || proxy.Fragment != "" || proxy.Path != "" && proxy.Path != "/" || proxy.Port() == "0" {
 		return ctx, false
 	}
 	switch proxy.Scheme {
@@ -239,16 +244,34 @@ func withUpstreamProxy(ctx context.Context, raw string) (context.Context, bool) 
 
 func newUpstreamTransport() *http.Transport {
 	return &http.Transport{
-		// Transport keys pooled connections by proxy and target. Never use
-		// environment proxies for either the control channel or direct plans.
+		// Direct, CONNECT and SOCKS pools already include the target.
+		// Go omits it for plain HTTP through a forward proxy. Scope that
+		// connection key by origin too, using a local-only URL fragment.
+		// Neither the proxy request nor its credentials include fragments.
 		Proxy: func(r *http.Request) (*url.URL, error) {
 			u, _ := r.Context().Value(proxyContextKey{}).(*url.URL)
+			if u != nil && r.URL.Scheme == "http" && (u.Scheme == "http" || u.Scheme == "https") {
+				scoped := *u
+				scoped.Fragment = strings.ToLower(r.URL.Host)
+				return &scoped, nil
+			}
 			return u, nil
 		},
 		DialContext:         (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 15 * time.Second, MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		MaxResponseHeaderBytes: 1 << 20,
 	}
+}
+
+func upstreamRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
+		return time.Duration(min(seconds, 86400)) * time.Second
+	}
+	if until, err := http.ParseTime(value); err == nil && until.After(now) {
+		return min(until.Sub(now), 24*time.Hour)
+	}
+	return 0
 }
 
 func budget(ms int, fallback time.Duration) time.Duration {
@@ -324,20 +347,49 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 	g.attempts++
 	g.mu.Unlock()
 	timer := time.AfterFunc(budget(u.HeaderMS, 30*time.Second), func() { cancel(errHeader) })
+	started := time.Now()
 	res, err := g.upstream.RoundTrip(g.trace(req))
 	timer.Stop()
+	if err == nil && g.deep != nil && g.deep.pool != nil && u.AccountUID != "" {
+		switch res.StatusCode {
+		case http.StatusOK:
+			g.deep.pool.ObserveHeaders(u.AccountUID, time.Since(started))
+		case http.StatusTooManyRequests:
+			if delay := upstreamRetryAfter(res.Header.Get("Retry-After"), time.Now()); delay > 0 {
+				logical := p.Model
+				if policy := g.deep.policy.Load(); policy != nil && p.EchoModel != "" {
+					requested := p.EchoModel
+					if mapped := policy.Aliases[strings.ToLower(requested)]; mapped != "" {
+						requested = mapped
+					}
+					if policy.IntlModels[strings.ToLower(requested)] == p.Model {
+						logical = requested
+					}
+				}
+				g.deep.pool.RetryAfter(u.AccountUID, logical, delay)
+			}
+		}
+	}
 	out := attemptResult{status: 502, kind: "transport_error"}
 	if err == nil {
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
-			if g.deep != nil && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "json") {
+			// Small error responses (including 429) can return the socket
+			// to the pool. Bound both the diagnostic read and its duration.
+			var detail []byte
+			if res.ContentLength != 0 && res.ContentLength <= 16384 {
+				stop := time.AfterFunc(250*time.Millisecond, func() { cancel(errBody) })
+				detail, _ = io.ReadAll(io.LimitReader(res.Body, 16385))
+				stop.Stop()
+			}
+			if g.deep != nil && len(detail) <= 16384 && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "json") {
 				var failure struct {
 					Code  int `json:"code"`
 					Error struct {
 						Code int `json:"code"`
 					} `json:"error"`
 				}
-				if json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&failure) == nil {
+				if json.Unmarshal(detail, &failure) == nil {
 					if failure.Code == 0 {
 						failure.Code = failure.Error.Code
 					}

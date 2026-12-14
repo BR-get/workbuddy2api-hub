@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -125,6 +126,19 @@ func diskAPIKeys(m diskFields) ([]dispatch.Key, bool) {
 	if _, present := m["api_keys"]; !present {
 		var set bool
 		var secret string
+		if _, legacy := m["api_key_set"]; !legacy && m["launcher_key"] != nil {
+			if !m.read("launcher_key", &secret) {
+				return nil, false
+			}
+			if override := os.Getenv("API_KEY"); override != "" {
+				secret = override
+			}
+			secret = strings.TrimSpace(secret)
+			if secret == "" || strings.ContainsAny(secret, "\x00\r\n") {
+				return nil, false
+			}
+			return []dispatch.Key{{ID: "launcher", Secret: secret, Enabled: true}}, true
+		}
 		if !m.read("api_key_set", &set) || !set || !m.read("api_key", &secret) {
 			return nil, false
 		}

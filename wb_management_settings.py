@@ -6,6 +6,7 @@ The proxy supplies live application state explicitly; this module never imports 
 import re
 import threading
 
+import wb_chat_scheduling
 import wb_accounts
 import wb_codearts
 import wb_identity
@@ -128,6 +129,7 @@ def panel_options(app):
         "realm_fallback_key_realm": (
             "preference" if wb_settings.realm_fallback_key_is_preference(app.ACCOUNTS_DIR)
             else "pin"),
+        "chat_concurrency": wb_chat_scheduling.options(app),
         "account_max_concurrent":
             wb_settings.account_max_concurrent(app.ACCOUNTS_DIR),
         "account_max_concurrent_max":
@@ -239,6 +241,9 @@ def apply_options(app, handler, payload, reply):
             app.SCHEDULER.stop()
             app.SCHEDULER.start()
         reply["scheduler"] = "restarted"
+    control = getattr(app, "_HYBRID_CONTROL", None)
+    if getattr(control, "managed_panel", False) is True:
+        reply["policy_pending"] = not control.reload_settings()
     reply.update(app.runtime_settings_view())
     return handler._json(200, reply)
 

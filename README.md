@@ -308,6 +308,11 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ### Unreleased
 
+- [Go 分支 M20.5 预发布使用说明和压测](docs/hybrid/Report-M20.5.md) 支持 Go 持有监听端口、独立结算并监管可重启的 Python 面板。分支镜像默认启用此入口，设置 `WB_GATEWAY_ENGINE=python` 可回切。已有 JSONL 数据须先在原版转为 SQLite。
+
+- **设置 → 限流与稳定 → 并发与调度设置**。默认沿用启动环境中的 `WB_MAX_CONCURRENT_CHAT` 和 `WB_CHAT_SLOT_WAIT`（未配置时为 32 和 30 秒）。自动模式按可用文本账号数计算，最低 32。自定义模式可设 1–4096。单账号上限为 0–10，0 表示不限。超时可设 0–3600 秒，0 表示没有空位时立即返回。保存后无需重启，缩容时已有请求继续，新的排队时限用于后续请求。面板显示的账号容量是可用账号数与单账号上限的乘积，实际并发还受全局、密钥和模型可用性限制。
+- 纯 Go 独立入口没有管理面板。停机切换时可复用同一份 `settings.json`，或在独立实例的配置里设置 `"chat_concurrency":{"mode":"fixed","limit":128,"wait_seconds":30}` 和顶层 `"account_max_concurrent":3`。模式可选 `inherit`、`auto`、`fixed`，参数仅作示例。
+
 - [M20.1 独立 Go 网关](docs/hybrid/Report-M20.1.md) 新增可选的 `--autonomous` 入口，直接读取账号和配置，支持独立续期及 SQLite 结算。
 
 - [M16–M20 深度 Go 开发版](docs/hybrid/Report-M16-M20.md) 增加面板协议自检、可选常驻入口、SQLite 在途预留与任务恢复，并拆分 Python 管理和经典协议模块。

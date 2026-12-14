@@ -204,6 +204,37 @@ def account_max_concurrent(accounts_dir):
     return value
 
 
+def validate_chat_concurrency(data):
+    if not isinstance(data, dict) or set(data) - {"mode", "limit", "wait_seconds"}:
+        raise ValueError("invalid chat_concurrency fields")
+    mode = data.get("mode")
+    if mode not in ("inherit", "fixed", "auto"):
+        raise ValueError("invalid chat concurrency mode")
+    limit = data.get("limit", 32 if mode != "fixed" else None)
+    wait = data.get("wait_seconds", 30)
+    if type(limit) is not int or not 1 <= limit <= 4096:
+        raise ValueError("chat limit must be an integer from 1 to 4096")
+    if type(wait) not in (int, float) or not 0 <= wait <= 3600:
+        raise ValueError("wait_seconds must be between 0 and 3600")
+    return dict(mode=mode, limit=limit, wait_seconds=wait)
+
+
+def set_chat_concurrency(accounts_dir, value):
+    if not isinstance(value, dict):
+        raise ValueError("chat_concurrency must be an object")
+    fields = dict(value)
+    account = fields.pop("account_limit", None)
+    if type(account) is not int or not 0 <= account <= ACCOUNT_MAX_CONCURRENT_MAX:
+        raise ValueError("account_limit must be an integer from 0 to 10")
+    cfg = validate_chat_concurrency(fields)
+    with _lock:
+        data = load(accounts_dir)
+        data["chat_concurrency"] = cfg
+        data[ACCOUNT_MAX_CONCURRENT_KEY] = account
+        save(accounts_dir, data)
+    return cfg
+
+
 def set_account_max_concurrent(accounts_dir, value):
     """Persist the per-account concurrency cap. Returns the stored whole number."""
     if isinstance(value, bool) or not isinstance(value, int):

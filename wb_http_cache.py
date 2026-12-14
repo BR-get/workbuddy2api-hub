@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import wb_chat_scheduling
 import wb_settings
 
 
@@ -26,6 +27,7 @@ def initialize(runtime):
     # ---------------------------------------------------------------------------
     # Per-key concurrency tracking (#359)
     # ---------------------------------------------------------------------------
+    app._key_queue_count = 0
     app._key_active_concurrency = {}
     app._key_concurrency_lock = threading.Lock()
     # 补丁：per-key 并发排队用的信号量。上游只在超限时直接拒绝，客户端会瞬间拿到
@@ -163,6 +165,8 @@ def _anthropic_messages_enabled():
 
 
 def _wait_inference_slot(sem, cancelled=None):
+    if sem is app._chat_slots:
+        wb_chat_scheduling.update_auto(app)
     if cancelled is None:
         return sem.acquire(timeout=app.CHAT_SLOT_WAIT_SECONDS)
     end = time.monotonic() + app.CHAT_SLOT_WAIT_SECONDS
@@ -212,7 +216,18 @@ def _acquire_key_slot(key_entry, cancelled=None):
             entry = [limit, sem]
             app._key_semaphores[k_id] = entry
         sem = entry[1]
-    acquired = app._wait_inference_slot(sem, cancelled)
+    if cancelled is not None and cancelled.is_set():
+        acquired = False
+    elif sem.acquire(blocking=False):
+        acquired = True
+    else:
+        with app._key_concurrency_lock:
+            app._key_queue_count += 1
+        try:
+            acquired = app._wait_inference_slot(sem, cancelled)
+        finally:
+            with app._key_concurrency_lock:
+                app._key_queue_count -= 1
     with app._key_concurrency_lock:
         if acquired:
             app._key_active_concurrency[k_id] = app._key_active_concurrency.get(k_id, 0) + 1

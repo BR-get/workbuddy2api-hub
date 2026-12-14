@@ -59,7 +59,7 @@ class Autonomous(unittest.TestCase):
                 "SELECT raw FROM events WHERE id>0 ORDER BY id")]
 
     @contextmanager
-    def gateway(self):
+    def gateway(self, *, panel=False):
         # Only the test driver uses Python. No supervisor, inherited credentials,
         # bootstrap, Python search path, proxy settings or production cwd.
         env = {k: v for k, v in os.environ.items()
@@ -70,6 +70,13 @@ class Autonomous(unittest.TestCase):
                    WB_CN_CHAT_UPSTREAM=self.up.base_url)
         args = [gateway_binary_path(), "--autonomous", "--accounts-dir", str(self.accounts),
                 "--usage-dir", str(self.usage), "--listen", HOST + ":0"]
+        if panel:
+            import sys
+            args.extend(["--panel", "--python", sys.executable,
+                         "--app-dir", str(Path(__file__).resolve().parents[2])])
+            env.update(WB_PROXY_CATALOG_REMOTE="off", WB_CREDITS_WARM_START="0",
+                       WB_USAGE_WARMUP="0", WB_SUBBRIDGE_DATA_DIR=str(self.root / "bridge"),
+                       WB_MEDIA_DIR=str(self.root / "media"), WB_PROXY_CATALOG_DIR=str(self.root / "catalog"))
         out, err = self.root / "ready.log", self.root / "gateway.log"
         with out.open("wb") as stdout, err.open("wb") as stderr, subprocess.Popen(
                 args, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
@@ -88,8 +95,9 @@ class Autonomous(unittest.TestCase):
                 self.port = int(port)
                 self.assertTrue(0 < self.port <= 65535)
                 self.health(200)
-                yield
-                self.assertIsNone(proc.poll(), "gateway exited while stdin was closed")
+                yield proc
+                if not panel:
+                    self.assertIsNone(proc.poll(), "gateway exited while stdin was closed")
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -98,6 +106,8 @@ class Autonomous(unittest.TestCase):
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=5)
+                    if panel:
+                        time.sleep(1)
 
     def exchange(self, body=None, auth=AUTH, path=CHAT_PATH):
         with closing(http.client.HTTPConnection(HOST, self.port, timeout=8)) as conn:

@@ -72,7 +72,7 @@ func diskSupportedGuards(m diskFields) bool {
 	}
 	for name := range m {
 		switch name {
-		case "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "limits",
+		case "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "chat_concurrency", "limits",
 			"daily_token_limit", "daily_credit_limit", "model_daily_token_limit", "reserve_credits",
 			"enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt":
 			continue
@@ -80,7 +80,7 @@ func diskSupportedGuards(m diskFields) bool {
 		n := strings.ToLower(strings.TrimSpace(name))
 		if n != name {
 			switch n {
-			case "limits", "enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt", "account_max_concurrent", "reserve_credits":
+			case "limits", "enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt", "account_max_concurrent", "chat_concurrency", "reserve_credits":
 				return false
 			}
 		}
@@ -136,6 +136,49 @@ func diskConcurrency(m diskFields, p *deepPolicy) bool {
 	if !m.read("account_max_concurrent", &p.AccountLimit) || p.AccountLimit < 0 || p.AccountLimit > 10 {
 		return false
 	}
+	if _, present := m["chat_concurrency"]; !present {
+		return diskInheritedConcurrency(p)
+	}
+	// Match the panel validator, including validation of any saved fields
+	// that are inactive in this mode. Never fall back on malformed settings.
+	var cfg diskFields
+	if !m.read("chat_concurrency", &cfg) {
+		return false
+	}
+	for name := range cfg {
+		switch name {
+		case "mode", "limit", "wait_seconds":
+		default:
+			return false
+		}
+	}
+	var mode string
+	limit := 32
+	var seconds float64
+	if !cfg.read("mode", &mode) || !cfg.read("limit", &limit) || limit < 1 || limit > 4096 ||
+		!cfg.read("wait_seconds", &seconds) || seconds < 0 || seconds > 3600 {
+		return false
+	}
+	switch mode {
+	case "inherit":
+		return diskInheritedConcurrency(p)
+	case "auto":
+		limit = max(32, len(p.Accounts))
+	case "fixed":
+		if cfg["limit"] == nil {
+			return false
+		}
+	default:
+		return false
+	}
+	if cfg["wait_seconds"] == nil {
+		return false
+	}
+	p.Limit, p.WaitMS = limit, int(seconds*1000)
+	return true
+}
+
+func diskInheritedConcurrency(p *deepPolicy) bool {
 	p.Limit = 32
 	switch v := strings.TrimSpace(strings.ToLower(os.Getenv("WB_MAX_CONCURRENT_CHAT"))); v {
 	case "":

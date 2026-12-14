@@ -47,6 +47,8 @@ def _init_usage_index():
         settings = wb_settings.load(app.ACCOUNTS_DIR)
         directory = os.path.dirname(os.path.abspath(app.USAGE_LOG))
         existing = os.path.isfile(os.path.join(directory, wb_ledger.NAME))
+        if not existing and os.environ.get("WB_GO_PARENT") == "1":
+            raise RuntimeError("managed panel requires an existing Go ledger")
         enabled = settings.get("usage_db_enabled")
         if not existing and enabled is None:
             app._USAGE_UPGRADE_BYTES = wb_usage_io.log_key(app.USAGE_LOG)[0]

@@ -41,6 +41,7 @@ const (
 // Store serializes local transactions; SQLite's immediate transactions also
 // serialize against independent writers, including the compatibility service.
 type Store struct {
+	group   groupQueue
 	mu      sync.Mutex
 	db      *sql.DB
 	path    string
@@ -281,7 +282,7 @@ func (s *Store) begin(id string, r *reservation, b budget) error {
 	if !validID(id) {
 		return ErrConflict
 	}
-	return s.write(func(tx *sql.Tx) error {
+	return s.grouped("", func(tx *sql.Tx) error {
 		if s.blocked {
 			return ErrBlocked
 		}
@@ -322,9 +323,7 @@ func (s *Store) Commit(id string, row map[string]any) error {
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	err = s.writeLocked(func(tx *sql.Tx) error {
+	return s.grouped(id, func(tx *sql.Tx) error {
 		name, m, err := lookup(tx, id)
 		if err != nil {
 			return err
@@ -352,10 +351,6 @@ func (s *Store) Commit(id string, row map[string]any) error {
 		data, _ := json.Marshal(m)
 		return one(tx, "UPDATE extra SET name='hybrid_settled',data=?,stamp=? WHERE id=? AND name='hybrid_intent'", data, time.Now().UnixNano(), markerID(id))
 	})
-	if err == nil {
-		delete(s.settling, id)
-	}
-	return err
 }
 
 // CompleteRead clears this epoch's reservation after a non-billable video

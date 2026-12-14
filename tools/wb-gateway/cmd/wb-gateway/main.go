@@ -157,7 +157,24 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/probe" && g.deep != nil:
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second))
 		g.probe(w, r)
-	case r.Method == "POST" && r.URL.Path == "/policy" && g.deep != nil:
+	case r.Method == "POST" && g.panel != nil && (r.URL.Path == "/reload" || r.URL.Path == "/restart-panel"):
+		if r.URL.Path == "/reload" {
+			g.panel.watcher.mu.Lock()
+			g.panel.watcher.next = time.Time{}
+			ok := g.panel.watcher.reloadLocked(time.Now())
+			g.panel.watcher.mu.Unlock()
+			if !ok {
+				http.Error(w, "policy unavailable", 503)
+				return
+			}
+		} else {
+			select {
+			case g.panel.restart <- struct{}{}:
+			default:
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "epoch": g.cfg.Epoch})
+	case r.Method == "POST" && r.URL.Path == "/policy" && g.deep != nil && g.panel == nil:
 		var p deepPolicy
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFrame))
 		if err != nil || json.Unmarshal(data, &p) != nil || !g.deep.install(&p) {
@@ -167,18 +184,45 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "renew_uid": g.deep.renewDue(&p, time.Now().Unix())})
 	case r.Method == "GET" && r.URL.Path == "/status":
 		var active, settled int64
+		var deepQueued, chatLimit, chatActive int
 		var blocked bool
 		if g.deep != nil {
 			active = g.deep.active.Load()
 			settled = g.deep.settled.Load()
-			blocked = g.deep.blocked.Load() || !g.deep.policy.Load().current()
+			policy := g.deep.policy.Load()
+			if g.deep.pool != nil {
+				// Keep the displayed limit and permit counts on the same
+				// revision without doing policy file I/O under the pool lock.
+				for {
+					deepQueued, chatActive = g.deep.pool.Counts()
+					latest := g.deep.policy.Load()
+					if policy == latest {
+						break
+					}
+					policy = latest
+				}
+			}
+			if policy != nil {
+				chatLimit = policy.Limit
+			}
+			blocked = g.deep.blocked.Load() || !policy.current()
 		}
 		g.mu.Lock()
+		var panelPID int64
+		var panelRestarts uint64
+		var panelHealthy bool
+		if g.panel != nil {
+			panelPID = g.panel.pid.Load()
+			panelRestarts = g.panel.restarts.Load()
+			panelHealthy = g.panel.peer.Load() != nil
+		}
 		m := &g.metrics
 		mean := m.total / time.Duration(max(m.calls, 1))
 		data, _ := json.Marshal(map[string]any{
 			"ok": true, "epoch": g.cfg.Epoch, "version": version,
 			"independent": g.deep != nil, "deep_active": active, "deep_settled": settled, "deep_blocked": blocked, "active_engine": "go", "mode": g.mode, "hits": g.hits, "native_routes": g.cfg.NativeRoutes,
+			"managed_panel": g.panel != nil, "panel_healthy": panelHealthy, "panel_restarts": panelRestarts, "panel_pid": panelPID,
+			"deep_queued": deepQueued, "deep_chat_limit": chatLimit, "deep_chat_active": chatActive,
 			"queued": g.queued, "goroutines": runtime.NumGoroutine(),
 			"outbound_active": g.outboundActive, "outbound_calls": g.outboundCalls, "outbound_errors": g.outboundErrors,
 			"connections_new": m.fresh, "connections_reused": m.reused,
