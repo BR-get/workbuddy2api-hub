@@ -12,6 +12,7 @@ import urllib.request
 import wb_accounts
 import wb_identity
 import wb_pricing
+import wb_settings
 
 
 def initialize(runtime):
@@ -204,6 +205,23 @@ def _report_first_run(args):
         return
 
 
+def _lan_key_hint(api_key_generated):
+    """Describe where to find the active key without putting it in console logs."""
+    if not app.auth_required():
+        return "API key authentication is disabled."
+    # A panel override or a revoked key set can supersede even a freshly
+    # generated launcher key. Use the request path's decision before directing
+    # users to a credential that may no longer work.
+    key = app.API_KEY or ""
+    if not key or app.configured_keys() or not key.isascii() or not app.identify_key(key):
+        return "Manage API keys in the dashboard."
+    if wb_settings.load(app.ACCOUNTS_DIR).get("launcher_key") == key:
+        return "Read launcher_key locally in %s." % wb_settings.settings_path(app.ACCOUNTS_DIR)
+    if api_key_generated:
+        return "The temporary key was not saved. Repair settings.json and restart."
+    return "Use the key supplied via --api-key, API_KEY or WB_PROXY_KEY."
+
+
 def _log_startup_summary(args, api_key_generated):
     rep = app.current_account()
     texts, medias = app._ensure_pools()
@@ -246,16 +264,7 @@ def _log_startup_summary(args, api_key_generated):
             print("    API       : http://%s:%s/v1" % (ip, args.port))
             print("    Dashboard : http://%s:%s/" % (ip, args.port))
         print()
-        print("    API Key   : %s" % app.API_KEY)
-        if api_key_generated:
-            print("                (newly generated & saved to accounts/settings.json)")
-        else:
-            print("                (reused from accounts/settings.json)")
-        print()
-        print("    Open the dashboard (key already included):")
-        print("      http://%s:%s/?key=%s" % (ips[0], args.port, app.API_KEY))
-        print()
-        print("    Clients: Base URL = the API address above, then paste the key.")
+        print("    " + _lan_key_hint(api_key_generated))
         print()
         if app.IS_WINDOWS:
             print("    If nothing can connect, allow python through the")

@@ -2,6 +2,7 @@
 from contextlib import closing
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess
 import time
@@ -73,6 +74,20 @@ class DeepEngine(unittest.TestCase):
             self.assertEqual(gw.hybrid_status()["native_attempts"], 2)
             self.assertEqual(len(rows(gw)), 1)
             self.assertTrue(rows(gw)[0]["auto_retry"])
+
+    def test_refused_connection_settles_without_blocking_ledger(self):
+        # Bind but do not listen. No HTTP request can reach a billable upstream.
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            overrides = dict(DEEP["overrides"], WB_CN_CHAT_UPSTREAM=f"http://127.0.0.1:{port}")
+            with sandbox("go", native=DEEP["native"], overrides=overrides) as (gw, up), gw:
+                self.assertEqual(request(gw, PATH, CHAT, AUTH)[0], 502)
+                rt = gw.hybrid_status()
+                self.assertFalse(rt["blocked"])
+                self.assertEqual(rt["unresolved"], 0)
+                self.assertEqual([r["outcome"] for r in rows(gw)], ["failed"])
+                self.assertEqual(up.state.snapshot()["total_calls"], 0)
 
     def test_unknown_usage_blocks_replay(self):
         with sandbox("go", **DEEP) as (gw, up), gw:

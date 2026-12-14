@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -242,6 +244,39 @@ func withUpstreamProxy(ctx context.Context, raw string) (context.Context, bool) 
 	}
 }
 
+// upstreamDialError is only returned before the transport obtains a socket.
+// A failed write, lost response or missing usage must still block replay.
+type upstreamDialError struct{ error }
+
+func (e *upstreamDialError) Unwrap() error { return e.error }
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+func dialUpstream(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err == nil {
+			return conn, nil
+		}
+		// WSAECONNREFUSED is distinct from Go's synthetic Windows ECONNREFUSED.
+		refused := errors.Is(err, syscall.ECONNREFUSED) || (runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061)))
+		if refused && ctx.Err() == nil {
+			// A short burst can fill the listener's accept queue. Only redial TCP,
+			// never replay a POST or retry a TLS, proxy handshake or read error.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+			conn, err = dial(ctx, network, addr)
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, &upstreamDialError{err}
+	}
+}
+
 func newUpstreamTransport() *http.Transport {
 	return &http.Transport{
 		// Direct, CONNECT and SOCKS pools already include the target.
@@ -257,7 +292,7 @@ func newUpstreamTransport() *http.Transport {
 			}
 			return u, nil
 		},
-		DialContext:         (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:         dialUpstream((&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext),
 		TLSHandshakeTimeout: 15 * time.Second, MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		MaxResponseHeaderBytes: 1 << 20,
 	}
@@ -371,6 +406,11 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 		}
 	}
 	out := attemptResult{status: 502, kind: "transport_error"}
+	var dialErr *upstreamDialError
+	if errors.As(err, &dialErr) {
+		out.kind = "dial_error"
+		return out
+	}
 	if err == nil {
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
@@ -632,7 +672,7 @@ func (g *gateway) runNative(w streamWriter, r *http.Request, id string, p native
 		outcome, out.status, out.kind = "client_aborted", 499, "client_aborted"
 	case context.Cause(ctx) == errLease:
 		outcome, out.status, out.kind = "unresolved", 503, "lease_expired"
-	case out.kind == "http_error" || out.kind == "invalid_plan":
+	case out.kind == "http_error" || out.kind == "invalid_plan" || out.kind == "dial_error":
 		outcome = "failed"
 	case out.kind != "" && len(out.Usage) > 0:
 		outcome = "upstream_aborted"

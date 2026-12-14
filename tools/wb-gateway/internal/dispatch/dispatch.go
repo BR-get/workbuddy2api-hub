@@ -384,6 +384,12 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 			}
 			continue
 		}
+		if !available {
+			// A waiter only checks readiness. Keep scanning for the earliest
+			// cooldown, but defer ranking until it can reserve a slot.
+			best = a
+			continue
+		}
 		r := len(warm)
 		for j, b := range warm {
 			if b.uid == a.UID && b.until.After(now) {

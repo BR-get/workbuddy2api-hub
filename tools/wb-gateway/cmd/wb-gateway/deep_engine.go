@@ -658,7 +658,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			continue
 		}
 		outcome = "failed"
-		if out.kind != "http_error" && out.kind != "invalid_plan" {
+		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" {
 			if len(usage) == 0 {
 				outcome = "unresolved"
 			} else {

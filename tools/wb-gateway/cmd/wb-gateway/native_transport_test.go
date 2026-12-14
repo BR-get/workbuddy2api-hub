@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -492,5 +493,42 @@ func TestTransportPrepareBoundaries(t *testing.T) {
 	w := transportRequest(g, "/v1/chat/completions", `{"model":"mock"}`)
 	if w.Code != 503 || prepares.Load() != 1 || cancels.Load() != 1 || g.hits["delegate"]["chat"] != 4 {
 		t.Fatal("ambiguous prepare replayed or lost")
+	}
+}
+
+func TestRefusedDialDoesNotReplayPost(t *testing.T) {
+	var posts, calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, transportSSE+"data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	g := &gateway{upstream: newUpstreamTransport()}
+	defer g.upstream.CloseIdleConnections()
+	g.upstream.DialContext = dialUpstream(func(ctx context.Context, n, a string) (net.Conn, error) {
+		if calls.Add(1) == 1 {
+			return nil, syscall.ECONNREFUSED
+		}
+		return (&net.Dialer{}).DialContext(ctx, n, a)
+	})
+	result := g.attempt(context.Background(), transportPlan(server.URL, false), nil)
+	if result.kind != "" || posts.Load() != 1 || calls.Load() != 2 {
+		t.Fatalf("result=%q posts=%d dials=%d", result.kind, posts.Load(), calls.Load())
+	}
+}
+
+func TestNoSocketThroughProxyIsDefinitiveFailure(t *testing.T) {
+	g := &gateway{upstream: newUpstreamTransport()}
+	var calls atomic.Int32
+	g.upstream.DialContext = dialUpstream(func(context.Context, string, string) (net.Conn, error) {
+		calls.Add(1)
+		return nil, syscall.ECONNREFUSED
+	})
+	plan := transportPlan("http://127.0.0.1:1", false)
+	plan.Upstream.Proxy = "http://127.0.0.1:2"
+	result := g.attempt(context.Background(), plan, nil)
+	if result.kind != "dial_error" || result.status != 502 || calls.Load() != 2 {
+		t.Fatalf("result=%q dials=%d", result.kind, calls.Load())
 	}
 }
