@@ -679,6 +679,22 @@ class ChatRoutes:
                          auto_retry=bool(getattr(upstream, "_wb_auto_retry", False)))
             return self._error(status, f"upstream stream error: {message}",
                                "invalid_request_error" if status == 400 else "server_error")
+        else:
+            body_timer.cancel()
+            if egress_on and egress_key:
+                wb_egress.note_success(egress_key)
+            if isinstance(result, dict):
+                result["model"] = app.client_facing_model(
+                    self, result.get("model") or model)
+            wall = int((time.time() - t_start) * 1000)
+            first_at = result.get("first_chunk_at")
+            # Measured from request arrival so streaming and non-streaming are comparable.
+            first_ms = int((first_at - t_start) * 1000) if first_at else None
+            app.record_upstream_usage(upstream, model, result.get("usage"), stream=False,
+                         elapsed_ms=wall, ttft_ms=first_ms,
+                         gen_ms=(wall - first_ms) if first_ms is not None else None,
+                         fp=fp, account=account.uid, realm=realm,
+                         key=self._key_id(), effort=effort)
         finally:
             try:
                 body_timer.cancel()
@@ -688,18 +704,4 @@ class ChatRoutes:
                 upstream.close()
             except Exception:
                 pass
-        if egress_on and egress_key:
-            wb_egress.note_success(egress_key)
-        if isinstance(result, dict):
-            result["model"] = app.client_facing_model(
-                self, result.get("model") or model)
-        wall = int((time.time() - t_start) * 1000)
-        first_at = result.get("first_chunk_at")
-        # Measured from request arrival so streaming and non-streaming are comparable.
-        first_ms = int((first_at - t_start) * 1000) if first_at else None
-        app.record_upstream_usage(upstream, model, result.get("usage"), stream=False,
-                     elapsed_ms=wall, ttft_ms=first_ms,
-                     gen_ms=(wall - first_ms) if first_ms is not None else None,
-                     fp=fp, account=account.uid, realm=realm,
-                     key=self._key_id(), effort=effort)
         return self._json(200, result)

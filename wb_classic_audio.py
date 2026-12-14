@@ -170,6 +170,7 @@ class AudioEmbeddingRoutes:
         tried = 0
         last = None
         started = time.time()
+        guard = wb_accounts.CreditGuard(app, realm)
         while tried < app.EMBEDDINGS_ROTATE_MAX:
             try:
                 account = self._pick_embedding_account(realm, model, excluded)
@@ -181,64 +182,70 @@ class AudioEmbeddingRoutes:
                 tried += 1
                 continue
             try:
-                raw = wb_embeddings.request(account, model, inputs)
-            except wb_embeddings.EmbeddingError as exc:
-                last = exc
-                if exc.code == "account_restricted":
+                try:
+                    if not guard.admit(account, model, payload):
+                        excluded.add(account.uid)
+                        tried += 1
+                        continue
+                    raw = wb_embeddings.request(account, model, inputs)
+                except wb_embeddings.EmbeddingError as exc:
+                    last = exc
+                    if exc.code == "account_restricted":
+                        try:
+                            account.note_restricted(detail=exc.message)
+                        except Exception:
+                            pass
+                        try:
+                            app._persist_restriction(account)
+                            app.note_account_restriction(realm, account.uid)
+                        except Exception:
+                            pass
+                        app.record_error(
+                            model, exc.status, exc.message,
+                            elapsed_ms=(time.time() - started) * 1000.0,
+                            account=account.uid, realm=realm,
+                            key=self._key_id(), kind="embedding")
+                        return self._embeddings_error(exc)
+                    if exc.code in ("model_not_found", "invalid_request"):
+                        # 与账号无关：换号只会把同一个错误重放一遍，还白烧一次请求。
+                        break
+                    if exc.code == "upstream_busy":
+                        break
                     try:
-                        account.note_restricted(detail=exc.message)
+                        account.note_error(exc.message, model=model)
                     except Exception:
                         pass
-                    try:
-                        app._persist_restriction(account)
-                        app.note_account_restriction(realm, account.uid)
-                    except Exception:
-                        pass
+                    excluded.add(getattr(account, "uid", ""))
+                    tried += 1
+                    continue
+                try:
+                    result = wb_embeddings.parse_response(raw, len(inputs))
+                except Exception:
+                    result = None
+                if result is None:
+                    exc = wb_embeddings.EmbeddingError(
+                        "upstream_error", "上游响应格式不正确", 502)
                     app.record_error(
                         model, exc.status, exc.message,
                         elapsed_ms=(time.time() - started) * 1000.0,
                         account=account.uid, realm=realm,
                         key=self._key_id(), kind="embedding")
                     return self._embeddings_error(exc)
-                if exc.code in ("model_not_found", "invalid_request"):
-                    # 与账号无关：换号只会把同一个错误重放一遍，还白烧一次请求。
-                    break
-                if exc.code == "upstream_busy":
-                    break
                 try:
-                    account.note_error(exc.message, model=model)
+                    account.note_success(model=model)
                 except Exception:
                     pass
-                excluded.add(getattr(account, "uid", ""))
-                tried += 1
-                continue
-            finally:
-                app.account_slot_release(account)
-            try:
-                result = wb_embeddings.parse_response(raw, len(inputs))
-            except Exception:
-                result = None
-            if result is None:
-                exc = wb_embeddings.EmbeddingError(
-                    "upstream_error", "上游响应格式不正确", 502)
-                app.record_error(
-                    model, exc.status, exc.message,
+                usage = raw.get("usage") if isinstance(raw, dict) else None
+                app.record_usage(
+                    model, usage if isinstance(usage, dict) else {},
+                    stream=False,
                     elapsed_ms=(time.time() - started) * 1000.0,
-                    account=account.uid, realm=realm,
-                    key=self._key_id(), kind="embedding")
-                return self._embeddings_error(exc)
-            try:
-                account.note_success(model=model)
-            except Exception:
-                pass
-            usage = raw.get("usage") if isinstance(raw, dict) else None
-            app.record_usage(
-                model, usage if isinstance(usage, dict) else {},
-                stream=False,
-                elapsed_ms=(time.time() - started) * 1000.0,
-                account=account.uid, outcome="completed",
-                key=self._key_id(), realm=realm, kind="embedding")
-            return self._json(200, result)
+                    account=account.uid, outcome="completed",
+                    key=self._key_id(), realm=realm, kind="embedding")
+                return self._json(200, result)
+            finally:
+                guard.release()
+                app.account_slot_release(account)
         if last is None:
             return self._error(503, "no available account", "server_error")
         app.record_error(
@@ -469,6 +476,7 @@ class AudioEmbeddingRoutes:
             upstream_body, upstream_type = wb_audio.build_asr_multipart(
                 audio, filename=filename, mime=mime)
         started = time.time()
+        guard = wb_accounts.CreditGuard(app, realm)
         while tried < max_tries:
             try:
                 account = self._pick_audio_account(realm, model_id, excluded)
@@ -481,6 +489,10 @@ class AudioEmbeddingRoutes:
                 continue
             upstream = None
             try:
+                if not guard.admit(account, model_id, payload, cost_hint=0):
+                    excluded.add(account.uid)
+                    tried += 1
+                    continue
                 if is_tts:
                     url = account.chat_base_url() + wb_audio.TTS_PATH
                     headers = wb_audio.tts_headers(account)
@@ -588,6 +600,7 @@ class AudioEmbeddingRoutes:
                 tried += 1
                 continue
             finally:
+                guard.release()
                 app.account_slot_release(account)
                 if upstream is not None:
                     try:

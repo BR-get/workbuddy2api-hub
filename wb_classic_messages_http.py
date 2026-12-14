@@ -253,26 +253,27 @@ class MessagesRoutes:
             except Exception:
                 pass
             return
+        else:
+            wall = int((time.time() - t_start) * 1000)
+            if holder.get("failed"):
+                app.record_error(
+                    model, holder.get("error_status", 502),
+                    "upstream messages stream returned an error frame",
+                    elapsed_ms=wall, account=account.uid,
+                    usage=holder.get("usage"), stream=True,
+                    ttft_ms=first_ms,
+                    gen_ms=(wall - first_ms) if first_ms is not None else None,
+                    fp=fp, outcome="failed", realm=realm,
+                    key=self._key_id())
+            else:
+                app.record_upstream_usage(upstream, model, holder.get("usage"), stream=True, elapsed_ms=wall,
+                             ttft_ms=first_ms,
+                             gen_ms=(wall - first_ms) if first_ms is not None else None,
+                             fp=fp, account=account.uid, realm=realm,
+                             key=self._key_id(), effort=effort)
         finally:
             try:
                 upstream.close()
             except Exception:
                 pass
-        wall = int((time.time() - t_start) * 1000)
-        if holder.get("failed"):
-            app.record_error(
-                model, holder.get("error_status", 502),
-                "upstream messages stream returned an error frame",
-                elapsed_ms=wall, account=account.uid,
-                usage=holder.get("usage"), stream=True,
-                ttft_ms=first_ms,
-                gen_ms=(wall - first_ms) if first_ms is not None else None,
-                fp=fp, outcome="failed", realm=realm,
-                key=self._key_id())
-        else:
-            app.record_upstream_usage(upstream, model, holder.get("usage"), stream=True, elapsed_ms=wall,
-                         ttft_ms=first_ms,
-                         gen_ms=(wall - first_ms) if first_ms is not None else None,
-                         fp=fp, account=account.uid, realm=realm,
-                         key=self._key_id(), effort=effort)
         return

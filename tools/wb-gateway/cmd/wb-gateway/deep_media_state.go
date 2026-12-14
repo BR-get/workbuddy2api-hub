@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"workbuddy2api-hub/wb-gateway/internal/dispatch"
 )
 
 // Only task metadata is durable. Never serialize the request, bearer, account
@@ -68,6 +69,7 @@ func restoreDeepVideo(d *deepEngine) error {
 		jobs[id] = &j
 		if j.Public["status"] == "in_progress" {
 			active++
+			d.pool.TrackVideo(j.UID, j.ID, j.Estimate, j.Created.Add(24*time.Hour))
 			holds[j.UID] += j.Estimate
 			keyHolds[j.KeyID] += j.Estimate
 		} else {
@@ -162,6 +164,7 @@ func (d *deepEngine) expireVideos() error {
 			}
 			if old.Public["status"] == "in_progress" {
 				v.release(old.UID, old.KeyID, old.Estimate, true)
+				d.pool.FinishVideo(dispatch.Account{UID: old.UID}, old.ID, 0)
 			}
 			delete(v.byID, k)
 			old.gate <- struct{}{}

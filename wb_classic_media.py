@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import time
+import wb_accounts
 import wb_ledger
 import wb_media
 import wb_media_client
@@ -652,6 +653,18 @@ def media_cost_hint(model, seconds, resolution=None, with_reference=False,
                                                 audio=audio))
 
 
+def guarded_media_pick(guard, pick, excluded, model, body, cost_hint):
+    """Recheck the actual request at dispatch, including queued submissions."""
+    while True:
+        account = pick(excluded)
+        if account is None or guard.admit(account, model, body, cost_hint=cost_hint or 0):
+            return account
+        if account.uid in excluded or app.pinned_account() is not None:
+            break
+        excluded.add(account.uid)
+    raise wb_media.MediaError("NO_CREDIT", "credit_guard: no eligible media account")
+
+
 def media_task_finished(task):
     """任务到终态时补一笔 usage。
 
@@ -903,27 +916,36 @@ def submit_queued_video_task(task):
     else:
         allowed = None
 
+    try:
+        cost_hint = app.media_cost_hint(
+            task.get("model"), task.get("seconds") or 5,
+            task.get("resolution"),
+            with_reference=bool(task.get("has_reference_materials")),
+            audio=task.get("enable_audio") is not False)
+    except Exception:
+        cost_hint = 0
+
     def pick(avoid):
-        try:
-            cost_hint = app.media_cost_hint(
-                task.get("model"), task.get("seconds") or 5,
-                task.get("resolution"),
-                with_reference=bool(task.get("has_reference_materials")),
-                audio=task.get("enable_audio") is not False)
-        except Exception:
-            cost_hint = 0
         return app._pick_media_account_for(
             realm, model_id, cost_hint, avoid, allowed=allowed)
 
-    account = pick(excluded)
+    guard = wb_accounts.CreditGuard(app, realm)
+    account = guarded_media_pick(guard, pick, excluded, model_id, body, cost_hint)
     if account is None:
         # 所有账号都在跑任务：退一步用任意可用账号（排队总比报错好）。
-        account = pick(set())
+        account = guarded_media_pick(guard, pick, set(), model_id, body, cost_hint)
     if account is None:
         raise wb_media.MediaError("UPSTREAM", "没有可用账号跑这次生视频")
-    submission = wb_media_client.submit_video(account, body)
-    account.note_success(model=model_id)
-    return {"upstream_id": submission["taskId"], "account": account.uid}
+    try:
+        submission = wb_media_client.submit_video(account, body)
+        account.note_success(model=model_id)
+        result = {"upstream_id": submission["taskId"], "account": account.uid}
+        if guard.held:
+            result["release_credit"] = guard.release
+        return result
+    except BaseException:
+        guard.release()
+        raise
 
 
 def read_catalog_dump(realm):

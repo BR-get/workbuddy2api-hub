@@ -120,6 +120,7 @@ class MediaTaskStore(object):
         self._lock = threading.RLock()
         self._queue = queue.Queue()
         self._tasks = {}
+        self._credit_releases = {}  # Runtime-only callbacks, never persisted.
         self._order = []                  # 提交顺序，用于淘汰最旧
         self._threads = []
         self._started = False
@@ -163,7 +164,7 @@ class MediaTaskStore(object):
     # ------------------------------------------------------------ 任务表
 
     def create(self, model, params, account_uid, body, upstream_id, realm="cn",
-               key="", warning=None):
+               key="", warning=None, release_credit=None):
         """登记一个**已经提交成功**的任务（上游已受理、已扣费）。
 
         `body` 里含 prompt，但落盘时只留 `prompt_head` + 长度：排查够用，
@@ -210,6 +211,8 @@ class MediaTaskStore(object):
             self._order.append(task_id)
             self._evict_locked()
             self._persist_locked()
+            if release_credit:
+                self._credit_releases[task_id] = release_credit
         self._queue.put(task_id)
         if self.autostart:
             self.ensure_worker()
@@ -243,6 +246,10 @@ class MediaTaskStore(object):
                 "aspect_ratio": params.get("aspect_ratio"),
                 "enable_audio": params.get("enable_audio"),
                 "image_to_video": bool(params.get("image_to_video")),
+                "has_reference_materials": bool(
+                    isinstance(body, dict) and (
+                        body.get("reference_videos") or body.get("reference_audios")
+                        or body.get("reference_images"))),
                 "prompt_head": prompt[:80],
                 "prompt_len": len(prompt),
                 "created_at": int(now),
@@ -332,6 +339,9 @@ class MediaTaskStore(object):
             except Exception as exc:                      # noqa: BLE001
                 self._finish(candidate, "rejected", error="提交失败：%s" % (exc,))
                 continue
+            if outcome.get("release_credit"):
+                with self._lock:
+                    self._credit_releases[candidate] = outcome["release_credit"]
             upstream_id = outcome.get("upstream_id")
             if not upstream_id:
                 self._finish(candidate, "rejected", error="上游没有返回任务 id")
@@ -415,7 +425,14 @@ class MediaTaskStore(object):
             task["error"] = "cancelled before polling（上游已受理，仍会跑完并计费）"
             task["completed_at"] = int(self._clock())
             self._persist_locked()
-            return True
+        self._release_credit(task_id)
+        return True
+
+    def _release_credit(self, task_id):
+        with self._lock:
+            release = self._credit_releases.pop(task_id, None)
+        if release:
+            release()
 
     def wait(self, task_id, timeout=600, interval=0.5, sleep=None):
         """阻塞到终态（给 `?wait=1` 的客户端）。超时返回当前状态，不抛异常。"""
@@ -571,15 +588,18 @@ class MediaTaskStore(object):
             fields["credit"] = credit
         if videos is not None:
             fields["videos"] = list(videos)
-        self._update(task_id, **fields)
-        if self._on_finish is not None:
-            task = self.get(task_id)
-            if task is not None:
-                try:
-                    # 锁外调用：回调里会写 usage、碰账号池，不能在持锁时进另一个锁域。
-                    self._on_finish(task)
-                except Exception as exc:
-                    self._log("media task %s: 完成回调失败 %s" % (task_id, exc))
+        try:
+            self._update(task_id, **fields)
+            if self._on_finish is not None:
+                task = self.get(task_id)
+                if task is not None:
+                    try:
+                        # 锁外调用：回调里会写 usage、碰账号池，不能在持锁时进另一个锁域。
+                        self._on_finish(task)
+                    except Exception as exc:
+                        self._log("media task %s: 完成回调失败 %s" % (task_id, exc))
+        finally:
+            self._release_credit(task_id)
         self._prune_outputs()
 
     def _evict_locked(self):

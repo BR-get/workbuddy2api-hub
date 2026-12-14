@@ -136,22 +136,23 @@ class TextPool(object):
                 model=model, page=page, allowed=allowed)
 
     def pick_for_session(self, realm=None, session_key=None, exclude=None,
-                         model=None, page=None, allowed=None):
+                         model=None, page=None, allowed=None, defer_bind=None):
         """一轮对话的选号：优先沿用这条会话上一轮用的账号。"""
+        binding = {} if defer_bind is None else {"defer_bind": defer_bind}
         if self.pool is None:
             return None
         if not scope_mod.separation_enabled():
             return _call_compat(
                 self.pool.pick_for_session,
                 realm=realm, session_key=session_key, exclude=exclude,
-                model=model, page=page, allowed=allowed)
+                model=model, page=page, allowed=allowed, **binding)
         if not scope_mod.entry_allows(scope_mod.SCOPE_TEXT):
             return None
         try:
             return self.pool.pick_for_session(
                 realm=realm, session_key=session_key, exclude=exclude,
                 model=model, page=page, allowed=allowed,
-                scope=scope_mod.SCOPE_TEXT)
+                scope=scope_mod.SCOPE_TEXT, **binding)
         except TypeError as exc:
             if "unexpected keyword argument" not in str(exc):
                 raise

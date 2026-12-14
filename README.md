@@ -22,7 +22,7 @@
 This project is for protocol research and personal use only. Prefer the official client, do not use your primary account, and do not resell or share access.
 
 <p align="center">
-  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.6.1-2496ED?style=flat-square" alt="Version 2.6.1"></a>
+  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.7.0-2496ED?style=flat-square" alt="Version 2.7.0"></a>
   <img src="https://img.shields.io/badge/Python-3.9+-blue.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/API-OpenAI_Compatible-412991?style=flat-square" alt="OpenAI API">
   <img src="https://img.shields.io/badge/Dual_Realm-Intl_&_CN-0DBD8B?style=flat-square" alt="Dual Realm">
@@ -30,7 +30,7 @@ This project is for protocol research and personal use only. Prefer the official
   <img src="https://img.shields.io/badge/Maintenance-Resumed-0DBD8B?style=flat-square" alt="Maintenance resumed">
 </p>
 
-> **v2.7.0-rc.1 候选版**引入 Go 网关与 Python 管理面板。从 v2.6.1 升级可继续使用 Python，登录后再决定是否转换账本。试用前请停服备份，阅读[升级、回滚与已知限制](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.0-rc.1/docs/hybrid/RC1-Upgrade.md)。上方徽章标示稳定版。
+> **v2.7.0 正式版**引入 Go 网关与 Python 管理面板。从 v2.6.1 升级可继续使用 Python，登录后再决定是否转换账本。升级前请停服备份，阅读[升级、回滚与已知限制](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.0/docs/hybrid/Upgrade-2.7.0.md)。上方徽章标示稳定版。
 
 ## 核心特性
 
@@ -86,7 +86,7 @@ This project is for protocol research and personal use only. Prefer the official
 
 ### 2. Docker 部署
 
-**试用 v2.7.0-rc.1** 时，请在原 Compose 项目中保留卷、端口和密钥，使用镜像默认入口。确认候选镜像可拉取后，按下方 Compose 示例部署。稳定版用户可使用一键脚本或将示例中的标签改为 `:latest`。
+**升级至 v2.7.0** 时，请在原 Compose 项目中保留卷、端口和密钥，使用镜像默认入口。确认镜像可拉取后，按下方 Compose 示例部署。稳定版用户可使用一键脚本或将示例中的标签改为 `:latest`。
 
 **方式一：稳定版一键脚本**
 
@@ -100,12 +100,12 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/niyouqianma/wo
 
 > 公网部署或配合反向代理：在管道前指定 `WB_DEPLOY_MODE=public bash`，并搭配 Nginx / Caddy / Cloudflare Tunnel 配置 TLS。
 
-**方式二：单文件 Docker Compose（固定候选版）**
+**方式二：单文件 Docker Compose（固定正式版）**
 
 ```yaml
 services:
   wb-proxy:
-    image: ghcr.io/niyouqianma/workbuddy2api-hub:v2.7.0-rc.1
+    image: ghcr.io/niyouqianma/workbuddy2api-hub:v2.7.0
     container_name: wb-proxy
     restart: unless-stopped
     ports:
@@ -208,6 +208,21 @@ CodeArts 的模型 ID 按上游目录**精确匹配**：`deepseek-v4.1-flash` �
   - **用量透视**：数据看板按 Key 独立统计调用次数、Token 消耗、缓存命中与积分。
 
 ---
+
+### 3. 积分保护
+
+在设置页的「积分保护」中配置。适用于 WorkBuddy 国内版和国际版账号，默认关闭新增规则。国际版和国内版默认继承全局，取消继承后四项设置整组覆盖。原有「保留积分」仍是下限，单账号覆盖优先。
+
+| 设置 | 生效条件 |
+|---|---|
+| 停止新会话阈值 | 可用余额小于等于阈值时，只允许仍有绑定的付费对话继续。设为 0 关闭；建议高于最低保留积分。 |
+| 付费请求预检 | 将预估费用从可用余额中预占，完成后按上游实际扣分结算。余额减去本次预估等于保留线时允许派发。 |
+| 最低单次预估积分 | 预检时使用该值与历史估算中的较大值。没有可用样本且此项为 0 时，只检查余额阈值并限频提示。 |
+| 余额过期时间（小时） | 设为正数后，余额未知或超过有效期的账号暂停付费派发。0 沿用原有余额检查。 |
+
+例如，保留 100 分、停止新会话阈值 300 分时，余额 150 分的账号只能继续已有会话。若本次预估消耗 128 分，开启预检后即使已有绑定也会跳过这个账号。没有其他可用账号时拒绝派发。Go 网关可通过稳定的 `X-Session-ID` 或 `conversation_id` 识别同一会话，绑定按 API Key 和区域隔离。绑定过期或重启后不保证延续。图片、视频不受新会话阈值限制。已识别的免费模型及打卡任务不受新增规则影响。
+
+对话按同区域、同模型最近最多 64 条有效付费记录的最高积分/Token 比率估算。输入按 UTF-8 字节数保守计算，输出取请求的 Token 上限，未指定时按 4096 估算。图片和视频沿用各自的价格估算。**预检无法保证上游实际扣费绝不突破保留线**，长回复、缓存命中变化、其他客户端同时消耗以及过期余额都可能造成偏差。建议按实际模型和账本设置最低估值与余额有效期。面板会显示仅已有会话、积分保护、余额过期及预占积分等状态。
 
 ## 三、客户端接入配置
 
@@ -323,6 +338,14 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 ## 七、版本更新记录 (Changelog)
 
 ### Unreleased
+
+#### v2.7.0
+
+- Go 原生网关负责对话、流式响应、账号调度与 SQLite 用量结算，Python 提供管理面板和回退入口。
+- 从 v2.6.1 升级可保留 Python，登录面板后再决定是否转换账本。请先停服备份，详见[升级与回滚指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.0/docs/hybrid/Upgrade-2.7.0.md)。
+- 新增按区域配置的付费派发预检、并发积分预占、余额时效检查与新会话停止线，默认关闭（#95、#102）。
+- 恢复传统布局的负载与趋势显示，保持账号排序。CodeArts 81011 审核拒答不再触发换号或冷却。
+- 尚未进行长时间稳定性测试。部分扩展协议只经过模拟验证。
 
 #### v2.7.0-rc.1 候选版
 

@@ -52,6 +52,7 @@ type Store struct {
 	// A failed event write may only be retried verbatim or quarantined.
 	// On restart, takeover quarantines every remaining intent.
 	settling map[string]string
+	rates    map[rateKey]cachedRate // protected by mu
 }
 
 // Open never creates, migrates or repairs a ledger. path may name the database
@@ -347,6 +348,7 @@ func (s *Store) Commit(id string, row map[string]any) error {
 		if err := appendEvent(tx, e, raw); err != nil {
 			return err
 		}
+		s.invalidateHigherRate(e)
 		m.Digest = digest
 		data, _ := json.Marshal(m)
 		return one(tx, "UPDATE extra SET name='hybrid_settled',data=?,stamp=? WHERE id=? AND name='hybrid_intent'", data, time.Now().UnixNano(), markerID(id))

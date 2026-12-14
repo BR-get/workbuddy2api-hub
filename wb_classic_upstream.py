@@ -26,6 +26,25 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                   pin_account=None, defer_egress_success=False,
                   allowed_accounts=None, allowed_models=None, extra_exclude=None,
                   native_prepare=None):
+    realm = target_realm or app.detect_model_realm(payload.get("model")) or app.CURRENT_REALM
+    # Native leases own their own admission and release cycle.
+    guard = None if native_prepare is not None else wb_accounts.CreditGuard(app, realm)
+    try:
+        result = _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_switch,
+                                pin_account, defer_egress_success, allowed_accounts, allowed_models,
+                                extra_exclude, native_prepare, guard)
+        if guard and guard.held:
+            guard.bind_response(result[0])
+        return result
+    except BaseException:
+        if guard:
+            guard.release()
+        raise
+
+
+def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_switch,
+                   pin_account, defer_egress_success, allowed_accounts, allowed_models,
+                   extra_exclude, native_prepare, guard):
     # Refresh the daily guards before picking. The scan underneath is
     # incremental and TTL-cached, so this is a stat() plus a cached dict on
     # the hot path, and an account parked by any of the guards is skipped
@@ -41,7 +60,6 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
     if app.POOL is not None:
         app.POOL.apply_remaining_weights(
             app.remaining_schedule_weights() if app.remaining_priority_enabled() else None)
-    realm = target_realm or app.detect_model_realm(payload.get("model")) or app.CURRENT_REALM
     requested_model = str(payload.get("model") or "")
     model = app.intl_model_alias(requested_model, realm)
     texts, _ = app._ensure_pools()
@@ -296,6 +314,13 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
     # 当前这一轮已经占住、但还没交给调用方的账号名额。任何失败路径都要归还
     # （循环开头统一处理），成功路径把它绑到响应对象上后置空。
     slot_held = None
+    deferred = []
+    guard_denied = set()
+    check_binding = bool(guard and session_key and (
+        guard.config.get("new_session") or guard.config.get("precheck") or guard.config.get("stale_hours")))
+    affinity = getattr(app.POOL, "affinity", None)
+    warm = set(affinity.recent(session_key)) if check_binding and affinity else set()
+
     def pick_account():
         """按当前 exclude/busy 选一个账号，并占住它的在飞名额。
 
@@ -303,11 +328,14 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
         """
         nonlocal busy
         while True:
-            exclude = tried | busy
+            exclude = tried | busy | guard_denied
             kwargs = dict(realm=realm, session_key=session_key,
                           exclude=exclude, model=model, page=affinity_page)
             if allowed_accounts is not None:
                 kwargs["allowed"] = allowed_accounts
+            if check_binding:
+                deferred.clear()
+                kwargs["defer_bind"] = deferred
             candidate = texts.pick_for_session(**kwargs) if texts else None
             if candidate is None:
                 return None
@@ -338,6 +366,8 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
     _prepare_model_body()
     while True:
         while True:
+            if guard:
+                guard.release()
             attempt += 1
             if attempt > max_attempts:
                 break
@@ -393,6 +423,23 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                 if session_key and app.POOL: app.POOL.affinity.demote(session_key, account.uid)
                 app.account_slot_release(account)
                 continue
+            if guard:
+                try:
+                    admitted = guard.admit(account, model, upstream_body,
+                                           new_session=account.uid not in warm)
+                except BaseException:
+                    app.account_slot_release(account)
+                    raise
+                if not admitted:
+                    app.account_slot_release(account)
+                    if pinned is not None:
+                        raise app.PinnedAccountError(503, "credit_guard: pinned account unavailable",
+                                                     account.uid)
+                    if account.uid in guard_denied:
+                        break
+                    guard_denied.add(account.uid)
+                    attempt -= 1  # Local denial did not send an upstream request.
+                    continue
             tried.add(account.uid)
             last_uid = account.uid
             slot_held = account
@@ -483,6 +530,8 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                 # 名额交给响应对象：它一直占到上游 body 读完/关掉为止（流式回复拿到
                 # 头之后还要读几十秒，那段时间上游仍算这个账号在跑）。绑定后本地
                 # 标记置空，循环开头就不会再重复归还。
+                if account.uid in deferred and affinity:
+                    affinity.bind(session_key, account.uid)
                 app.bind_account_slot_to_response(resp, account)
                 try:
                     resp._wb_account_uid = account.uid
@@ -927,6 +976,7 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                         max(2, total) + 1 + (app.MAX_PRODUCT_SWITCHES if auto_switch else 0))
         tried.clear()
         busy.clear()
+        guard_denied.clear()
         refresh_uid = None
         attempt = 0
         last_error = None
@@ -1017,6 +1067,8 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
         midnight = app.seconds_until_local_midnight()
         raise app.RateLimited(None, reason, wait=midnight, message=reason,
                           reset_at=time.time() + midnight)
+    if guard_denied and not busy and last_error is None:
+        raise RuntimeError("credit_guard: no eligible account for paid inference")
     if busy and last_error is None:
         # 名额全满：账号本身完全健康，只是每个都在跑别的请求。必须报得比
         # 「全部停用/冷却/过期」清楚——否则排查的人会去看账号状态，而真正

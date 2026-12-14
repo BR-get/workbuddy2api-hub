@@ -19,7 +19,8 @@ import (
 )
 
 type diskAccountOptions struct {
-	Slots []struct {
+	Guards creditScopes `json:"credit_guard"`
+	Slots  []struct {
 		ID, URL string
 		Enabled *bool
 	} `json:"proxy_slots"`
@@ -54,6 +55,16 @@ func diskAccounts(dir string, settings []byte, p *deepPolicy) error {
 	var opts *diskAccountOptions
 	if !utf8.Valid(settings) || !unambiguousJSON(settings) || json.Unmarshal(settings, &opts) != nil || opts == nil {
 		return invalid
+	}
+	if !opts.Guards.valid() {
+		return invalid
+	}
+	p.Guards = opts.Guards
+	free := map[string][]string{}
+	for _, realm := range []string{"cn", "intl"} {
+		if opts.Guards.resolve(realm) != nil {
+			free[realm] = creditFreeModels(dir, realm)
+		}
 	}
 	switch opts.Identity.Private {
 	case "", "auto", "true", "false":
@@ -151,6 +162,7 @@ func diskAccounts(dir string, settings []byte, p *deepPolicy) error {
 			continue
 		}
 		a := dispatch.Account{UID: uid, Realm: realm, Enabled: true, URL: base + "/v2/chat/completions", Proxy: proxy, Headers: h, Priority: info.Priority, Weight: max(1, min(100, doc.Weight))}
+		a.Guard = opts.accountGuard(info, realm, free[realm])
 		stamp, ok := doc.bind(localSource(p, a), a, p, now)
 		if !ok {
 			continue
@@ -209,24 +221,11 @@ func (o *diskAccountOptions) permits(info diskAccountDetails, realm string) bool
 		return false
 	}
 
-	limit := func(key string, legacy float64) float64 {
-		scopes := o.Limits[key]
-		if v := scopes[realm]; v != nil {
-			return *v
-		}
-		if v := scopes["global"]; v != nil {
-			return *v
-		}
-		return legacy
-	}
-	reserve := limit("reserve_credits", o.Reserve)
-	if info.ReserveCreditsOverride != nil {
-		reserve = *info.ReserveCreditsOverride
-	}
+	reserve := o.reserve(info, realm)
 	if reserve < 0 {
 		return false
 	}
-	if reserve == 0 {
+	if reserve == 0 || o.Guards.resolve(realm) != nil {
 		return true
 	}
 	var balance *float64

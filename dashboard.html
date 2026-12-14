@@ -301,6 +301,21 @@ table.activity-table td[data-label="结果"]{white-space:nowrap}
 .limit-input{width:100%;max-width:200px;background:var(--panel2);border:1px solid var(--line);
   border-radius:8px;padding:8px 12px;color:var(--fg);font:inherit;text-align:right}
 .limit-input::placeholder{color:var(--dim);opacity:.75}
+.guard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
+.guard-grid fieldset{min-width:0;margin:0;border:1px solid var(--line);border-radius:10px;padding:8px 12px 14px}
+.guard-grid legend{padding:0 5px;font-weight:600}
+.guard-grid label,.guard-spacer{display:flex;align-items:center;gap:6px;min-height:26px}
+.guard-grid label:not(.tw-check-row){flex-direction:column;align-items:stretch;margin:8px 0}
+.guard-grid .limit-input{max-width:none;box-sizing:border-box}
+.guard-grid input:disabled{opacity:.65}
+.guard-grid input:invalid{border-color:var(--bad)}
+.guard-help{padding-inline-start:18px;margin:0}
+.guard-help li+li{margin-top:5px}
+.badge.guard-state{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:800px){
+  .guard-grid{grid-template-columns:minmax(0,1fr)}
+  .guard-spacer{display:none}
+}
 @media (max-width: 860px){
   header{padding:12px 16px}
   main{padding:16px 12px 60px}
@@ -3935,6 +3950,27 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '保留积分已恢复继承全局设置': 'Reserved credits reset to inherit global setting',
     '保留积分已设为 0：允许用到 0': 'Reserved credits set to 0: account may drain to 0',
     '保留积分覆盖已更新': 'Reserved credits override updated',
+    '积分保护': 'Credit protection',
+    '全局默认': 'Global default',
+    '继承全局': 'Use global settings',
+    '保存积分保护': 'Save credit protection',
+    '仅影响付费推理。免费模型和非推理任务不受影响。取消继承后，该版本的四项设置整组覆盖全局。': 'Only paid inference is affected. Free models and other tasks are exempt. Turn off inheritance to override all four settings for an edition.',
+    '停止新会话阈值（积分）': 'Stop new sessions at (credits)',
+    '付费请求预检': 'Check credits before dispatch',
+    '最低单次预估积分': 'Minimum estimate per request',
+    '余额过期时间（小时）': 'Balance expiry (hours)',
+    '扣除已消费和预占积分后，可用余额小于等于阈值时，付费 Chat 只接已绑定会话，仍受保留积分限制。0 关闭此限制，无会话媒体不受此阈值影响。': 'At or below the threshold after spending and holds, paid Chat accepts only existing sessions, subject to the reserve. Set 0 to disable. Media without sessions is exempt from this threshold.',
+    '预检开启后，可用余额减去保留积分须足够支付预估值，派发时预占积分。单账号保留积分优先。预估无法保证实际扣费不超过余额。': 'Precheck requires enough credits above the reserve to cover the estimate and holds them at dispatch. Account reserves take priority. Actual charges can still exceed the balance.',
+    '按同版本、同模型历史实际积分和 Token 保守估算。最低值为 0 时不设下限。缺少历史时使用最低值，两者都没有则沿用原规则并限频提示。': 'Estimates use past credits and tokens for the same edition and model. A minimum of 0 sets no floor. Without history, the minimum is used. With neither, the original rules apply with rate-limited notices.',
+    '过期时间大于 0 时，余额未知或超时将暂停付费派发。0 沿用原规则。': 'A positive expiry pauses paid requests if the balance is unknown or too old. Set 0 to keep the original rules.',
+    '积分保护已保存': 'Credit protection saved',
+    '请填写范围内的整数，积分为 0–100000000，小时为 0–8760。': 'Enter whole numbers in range. Credits 0–100000000, hours 0–8760.',
+    '仅续聊': 'Existing chats only',
+    '暂停付费': 'Paid paused',
+    '余额失效': 'Balance stale',
+    '余额未知或已过期，暂停付费推理': 'Paid inference paused because the balance is unknown or stale',
+    '预占积分': 'Credits held',
+    '余额小于等于保留积分时暂停付费派发。单账号设置优先，0 表示不保留。': 'Paid requests pause at or below the reserve. Account overrides take priority. Set 0 for no reserve.',
     '保留积分设置失败: ': 'Failed to set reserved credits: ',
     '留空继承': 'Inherit',
     '备注': 'Note',
@@ -5810,6 +5846,25 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "保留积分已恢复继承全局设置": "保留積分已恢復繼承全局設定",
     "保留积分已设为 0：允许用到 0": "保留積分已設為 0：允許用到 0",
     "保留积分覆盖已更新": "保留積分覆蓋已更新",
+    '积分保护': '積分保護',
+    '保存积分保护': '儲存積分保護',
+    '仅影响付费推理。免费模型和非推理任务不受影响。取消继承后，该版本的四项设置整组覆盖全局。': '僅影響付費推論。免費模型和非推論工作不受影響。取消繼承後，該版本的四項設定整組覆寫全域設定。',
+    '停止新会话阈值（积分）': '停止新對話門檻（積分）',
+    '付费请求预检': '付費請求預檢',
+    '最低单次预估积分': '每次請求最低預估積分',
+    '余额过期时间（小时）': '餘額過期時間（小時）',
+    '扣除已消费和预占积分后，可用余额小于等于阈值时，付费 Chat 只接已绑定会话，仍受保留积分限制。0 关闭此限制，无会话媒体不受此阈值影响。': '扣除已消費和預留積分後，可用餘額小於等於門檻時，付費 Chat 只接受已綁定的對話，仍受保留積分限制。0 關閉此限制，無對話的媒體不受此門檻影響。',
+    '预检开启后，可用余额减去保留积分须足够支付预估值，派发时预占积分。单账号保留积分优先。预估无法保证实际扣费不超过余额。': '開啟預檢後，可用餘額扣除保留積分須足以支付預估值，派發時預留積分。單一帳號保留積分優先。預估無法保證實際扣費不超過餘額。',
+    '按同版本、同模型历史实际积分和 Token 保守估算。最低值为 0 时不设下限。缺少历史时使用最低值，两者都没有则沿用原规则并限频提示。': '依同版本、同模型歷史實際積分和 Token 保守估算。最低值為 0 時不設下限。缺少歷史時使用最低值，兩者皆無則沿用原規則並限制提示頻率。',
+    '过期时间大于 0 时，余额未知或超时将暂停付费派发。0 沿用原规则。': '過期時間大於 0 時，餘額未知或逾時將暫停付費派發。0 沿用原規則。',
+    '积分保护已保存': '積分保護已儲存',
+    '请填写范围内的整数，积分为 0–100000000，小时为 0–8760。': '請填寫範圍內的整數，積分為 0–100000000，小時為 0–8760。',
+    '仅续聊': '僅限既有對話',
+    '暂停付费': '暫停付費',
+    '余额失效': '餘額失效',
+    '余额未知或已过期，暂停付费推理': '餘額未知或已過期，暫停付費推論',
+    '预占积分': '預留積分',
+    '余额小于等于保留积分时暂停付费派发。单账号设置优先，0 表示不保留。': '餘額小於等於保留積分時暫停付費派發。單一帳號設定優先，0 表示不保留。',
     "保留积分设置失败: ": "保留積分設定失敗: ",
     "点击编辑备注": "點擊編輯備註",
     "点击添加备注，比如「批量」/「自用」": "點擊新增備註，例如「批量」/「自用」",
@@ -12622,7 +12677,7 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
               <td class="limit-name">
                 <div class="tw-strong">保留积分 <em id="setReserveState"></em></div>
                 <div class="tw-meta tw-mt-0.5">
-                  账号余额低于该值时不再接单，避免余额被用尽后触发上游的短信提醒。
+                  预占积分
                 </div>
               </td>
               <td data-label="全局默认"><input id="limitGlobalReserve" class="limit-input" type="number" min="0" step="1" value="0"></td>
@@ -12700,6 +12755,48 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
       </div>
     </section>
 
+
+    <section id="creditGuard" data-cat="limits" data-settings-group="api">
+      <div class="tw-section-head">
+        <div>
+          <h2 class="tw-section-title">积分保护</h2>
+          <div class="tw-help">仅影响付费推理。免费模型和非推理任务不受影响。取消继承后，该版本的四项设置整组覆盖全局。</div>
+        </div>
+        <button id="guardSave" disabled onclick="saveCreditGuard(this)">保存积分保护</button>
+      </div>
+      <div class="guard-grid" oninput="editCreditGuard()">
+          <fieldset>
+            <legend>全局默认</legend>
+            <span class="guard-spacer" aria-hidden="true"></span>
+            <label><span>停止新会话阈值（积分）</span><input id="guard-global-new_session" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required></label>
+            <label class="tw-check-row"><input id="guard-global-precheck" class="tw-check" type="checkbox"><span>付费请求预检</span></label>
+            <label><span>最低单次预估积分</span><input id="guard-global-fallback" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required></label>
+            <label><span>余额过期时间（小时）</span><input id="guard-global-stale_hours" class="limit-input" type="number" min="0" max="8760" step="1" value="0" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>国际版</legend>
+            <label class="tw-check-row"><input type="checkbox" class="tw-check" id="guard-intl-inherit" checked><span>继承全局</span></label>
+            <label><span>停止新会话阈值（积分）</span><input id="guard-intl-new_session" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required disabled></label>
+            <label class="tw-check-row"><input id="guard-intl-precheck" class="tw-check" type="checkbox" disabled><span>付费请求预检</span></label>
+            <label><span>最低单次预估积分</span><input id="guard-intl-fallback" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required disabled></label>
+            <label><span>余额过期时间（小时）</span><input id="guard-intl-stale_hours" class="limit-input" type="number" min="0" max="8760" step="1" value="0" required disabled></label>
+          </fieldset>
+          <fieldset>
+            <legend>国内版</legend>
+            <label class="tw-check-row"><input type="checkbox" class="tw-check" id="guard-cn-inherit" checked><span>继承全局</span></label>
+            <label><span>停止新会话阈值（积分）</span><input id="guard-cn-new_session" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required disabled></label>
+            <label class="tw-check-row"><input id="guard-cn-precheck" class="tw-check" type="checkbox" disabled><span>付费请求预检</span></label>
+            <label><span>最低单次预估积分</span><input id="guard-cn-fallback" class="limit-input" type="number" min="0" max="100000000" step="1" value="0" required disabled></label>
+            <label><span>余额过期时间（小时）</span><input id="guard-cn-stale_hours" class="limit-input" type="number" min="0" max="8760" step="1" value="0" required disabled></label>
+          </fieldset>
+      </div>
+      <ul class="tw-help guard-help">
+        <li>扣除已消费和预占积分后，可用余额小于等于阈值时，付费 Chat 只接已绑定会话，仍受保留积分限制。0 关闭此限制，无会话媒体不受此阈值影响。</li>
+        <li>预检开启后，可用余额减去保留积分须足够支付预估值，派发时预占积分。单账号保留积分优先。预估无法保证实际扣费不超过余额。</li>
+        <li>按同版本、同模型历史实际积分和 Token 保守估算。最低值为 0 时不设下限。缺少历史时使用最低值，两者都没有则沿用原规则并限频提示。</li>
+        <li>过期时间大于 0 时，余额未知或超时将暂停付费派发。0 沿用原规则。</li>
+      </ul>
+    </section>
 
       <section data-cat="system" data-settings-group="model">
         <div class="tw-section-head">
@@ -15062,8 +15159,6 @@ function updateUI(){
   const allAccts = window.ACCOUNTS || [];
   const intlAccts = allAccts.filter(a => a.realm === 'intl' || !a.realm);
   const cnAccts = allAccts.filter(a => a.realm === 'cn');
-
-  const isAcctActive = a => a.enabled && !a.reserveBlocked && !a.dailyLimitBlocked && !a.creditLimitReached;
 
   let intlCred = 0, hasIntlCred = false, intlAvailCred = 0, hasIntlAvail = false;
   intlAccts.forEach(a => {
@@ -20289,6 +20384,15 @@ function poolChip(cls, a, uidAttr){
     + ' onclick="toggleAccountPoolScope(&quot;' + uidAttr + '&quot;,' + ((a.poolScope==='media')?'false':'true') + ')">'
     + ((a.poolScope==='media')?'媒体号池':'文本号池') + '</span>';
 }
+function creditGuardBadge(a){
+  switch(a.creditGuardState){
+    case 'stale': return '<span class="badge warn guard-state" title="余额未知或已过期，暂停付费推理">余额失效</span>';
+    case 'blocked': return '<span class="badge warn guard-state">暂停付费</span>';
+    case 'existing_only': return '<span class="badge warn guard-state">仅续聊</span>';
+    default: return '';
+  }
+}
+
 function accountRow(a){
   // 移动端卡片视图：档位列与状态列隐藏，版本/档位徽章改在账号名右侧同行显示（见 ≤640px 块），
   // 桌面已在页面顶部切好国际版/国内版，不在每行重复显示区域徽章。
@@ -20303,6 +20407,8 @@ function accountRow(a){
   const nameAttr = esc(String(a.nickname || '').replace(/["'\\<>]/g, ''));
   const usage = USAGE_BY_ACCOUNT[a.uid] || {};
   const isTokenBad = !!(a.tokenExpired || a.expiresIn === 'expired');
+  const guardBadge = creditGuardBadge(a);
+  const held = Number(a.creditHeld);
   const state = a.accountBanned
               ? '<span class="badge bad" title="上游已封禁该账号（403 / code 11140），已停止派发与自动任务。官方申诉解封后请在面板手动启用；不会自动恢复。">账号封禁</span>'
               : !a.enabled
@@ -20319,7 +20425,7 @@ function accountRow(a){
               : a.degradeFor ? '<span class="badge warn" title="连续未知失败进入降权窗口，' + fmtLeft(a.degradeFor) + '后恢复">降权 ' + fmtLeft(a.degradeFor) + '</span>'
               : a.inCooldown ? '<span class="badge warn"' + (Number(a.softStreak || 0) > 1 ? ' title="连续软限流 ' + Number(a.softStreak) + ' 次，冷却时间按 2 倍递增"' : '') + '>冷却 ' + (a.cooldownFor||0) + 's</span>'
               : a.expiresIn === 'expired' ? '<span class="badge bad">已过期</span>'
-              : '<span class="badge ok">可用</span>';
+              : guardBadge || '<span class="badge ok">可用</span>';
   // 模型冷却 / 达日限额的胶囊不放在账号列里：那里只有 180px，长模型名必然被
   // 省略号切掉。它们改成账号行之后紧跟的一整行（coolRow / limitRow）在
   // </tr> 之后输出，宽度够把话说全。
@@ -20477,6 +20583,10 @@ function accountRow(a){
     // 可用 / 封禁 / 冷却这类状态：桌面有自己的「状态」列，窄屏那一列隐藏，
     // 状态徽章改在这里显示。
     +     '<span class="acct-state-mobile">' + state + '</span>'
+    +     (guardBadge !== state && !(a.reserveBlocked && a.creditGuardState === 'blocked') ? guardBadge : '')
+    +     (Number.isFinite(held) && held > 0
+          ? '<span class="badge mini guard-state"><span>预占积分</span>&nbsp;'
+            + held.toLocaleString(undefined, {maximumFractionDigits:10}) + '</span>' : '')
     // 号池标签始终显示：它是账号的归属标记，也是「移入媒体池 / 移入文本池」的
     // 结果回显。隔离关着时它只表示归属，不限制派发。
     +     poolChip('acct-pool-chip', a, uidAttr)
@@ -20602,11 +20712,16 @@ function accountsInView(){
   return (window.ACCOUNTS || []).filter(a => !a.realm || a.realm === view);
 }
 
+// 区域可用积分与账号健康度共用此判断。仅续聊的账号仍能服务已有会话。
+function isAcctActive(a){
+  return a.enabled && !a.reserveBlocked && !a.dailyLimitBlocked && !a.creditLimitReached
+    && a.creditGuardState !== 'blocked' && a.creditGuardState !== 'stale';
+}
+
 // 纯展示筛选：账号池、禁用汇总和批量操作的输入仍使用 accountsInView()。
 function accountIsHealthy(a){
-  return !!a.enabled && !a.accountBanned && !(a.tokenExpired || a.expiresIn === 'expired')
-    && !a.inCooldown && !a.breakerFor && !a.degradeFor
-    && !a.reserveBlocked && !a.dailyLimitBlocked && !a.creditLimitReached;
+  return !!isAcctActive(a) && !a.accountBanned && !(a.tokenExpired || a.expiresIn === 'expired')
+    && !a.inCooldown && !a.breakerFor && !a.degradeFor;
 }
 const ACCOUNT_FILTERS = {query: '', status: '', group: '', errorCode: ''};
 function accountErrorText(a){
@@ -22705,7 +22820,8 @@ function renderCreditsDetail(credits, acct){
     elBar.style.width = frac.toFixed(1) + "%";
     elBar.style.background = frac >= 90 ? "var(--bad)" : frac >= 70 ? "var(--warn)" : "var(--accent)";
   }
-  if(elUpdated) elUpdated.textContent = "更新时间: " + (credits.updated_iso || "刚刚");
+  if(elUpdated) elUpdated.textContent = "更新时间: " + (fmtCatalogStamp(credits.updated_at)
+    || fmtCatalogStamp(credits.updated) || credits.updated_iso || "-");
 
   // 会员等级徽章
   const tierEl = document.getElementById("creditsModalTier");
@@ -23441,7 +23557,6 @@ async function refreshInner(gen, polled){
   const intlAccts = accts.filter(a => a.realm === 'intl');
   const cnAccts = accts.filter(a => a.realm === 'cn');
 
-  const isAcctActive = a => a.enabled && !a.reserveBlocked && !a.dailyLimitBlocked && !a.creditLimitReached;
   const intlActive = intlAccts.filter(isAcctActive).length;
   const cnActive = cnAccts.filter(isAcctActive).length;
 
@@ -25740,6 +25855,7 @@ function applyOutboundTlsStatus(tls){
 
 async function loadSettings(showToast, opts){
   const scheduleRevision = chatSchedule.revision;
+  const guardRevision = creditGuardRevision;
   try {
     const data = await getJSON('/settings');
     if(scheduleRevision === chatSchedule.revision) chatSchedule.load(data.chat_concurrency);
@@ -25761,6 +25877,7 @@ async function loadSettings(showToast, opts){
     }
 
     applyLimits(data);
+    if(guardRevision === creditGuardRevision && !creditGuardDirty) applyCreditGuard(data.credit_guard);
     applyUiLanguageSelect(data.ui_language || 'zh');
 
     // 账号区折叠：服务端没存过、存坏了，或后端根本没这个字段，都按展开算。
@@ -26522,6 +26639,84 @@ const LIMIT_SCOPES = [
 
 function limitEl(prefix, id){
   return document.getElementById('limit' + prefix + id);
+}
+
+const GUARD_FIELDS = ['new_session', 'precheck', 'fallback', 'stale_hours'];
+let creditGuardRevision = 0;
+let creditGuardDirty = false;
+
+function guardInput(scope, field){
+  return document.getElementById('guard-' + scope + '-' + field);
+}
+
+function syncCreditGuard(){
+  for(const {scope} of LIMIT_SCOPES.slice(1)){
+    const inherited = guardInput(scope, 'inherit').checked;
+    for(const field of GUARD_FIELDS){
+      const input = guardInput(scope, field);
+      input.disabled = inherited;
+      const prop = field === 'precheck' ? 'checked' : 'value';
+      if(inherited) input[prop] = guardInput('global', field)[prop];
+    }
+  }
+}
+
+function editCreditGuard(){
+  creditGuardDirty = true;
+  creditGuardRevision++;
+  syncCreditGuard();
+}
+
+function applyCreditGuard(config){
+  for(const {scope} of LIMIT_SCOPES){
+    const values = config?.[scope];
+    if(scope !== 'global') guardInput(scope, 'inherit').checked = values == null;
+    for(const field of GUARD_FIELDS){
+      const input = guardInput(scope, field);
+      if(field === 'precheck') input.checked = values?.precheck === true;
+      else input.value = String(values?.[field] ?? 0);
+    }
+  }
+  syncCreditGuard();
+  creditGuardDirty = false;
+  document.getElementById('guardSave').disabled = false;
+}
+
+async function saveCreditGuard(btn){
+  const credit_guard = {};
+  for(const {scope} of LIMIT_SCOPES){
+    if(scope !== 'global' && guardInput(scope, 'inherit').checked){
+      credit_guard[scope] = null;
+      continue;
+    }
+    const values = credit_guard[scope] = {};
+    for(const field of GUARD_FIELDS){
+      const input = guardInput(scope, field);
+      if(field === 'precheck'){
+        values[field] = input.checked;
+        continue;
+      }
+      const raw = input.value.trim();
+      if(!/^\d+$/.test(raw) || Number(raw) > (field === 'stale_hours' ? 8760 : 100000000)){
+        input.focus();
+        toast('请填写范围内的整数，积分为 0–100000000，小时为 0–8760。', 'warn');
+        return;
+      }
+      values[field] = Number(raw);
+    }
+  }
+  btn.disabled = true;
+  const revision = creditGuardRevision;
+  try {
+    await postJSON('/settings', {credit_guard});
+    if(revision === creditGuardRevision) creditGuardDirty = false;
+    creditGuardRevision++;
+    toast('积分保护已保存', 'ok');
+  } catch(e) {
+    toast('保存失败: ' + e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function limitHasOverride(entry){

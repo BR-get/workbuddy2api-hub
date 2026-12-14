@@ -336,6 +336,25 @@ class ResponsesRoutes:
             except Exception:
                 pass
             return
+        else:
+            wall = int((time.time() - t_start) * 1000)
+            if holder.get("failed"):
+                app.record_error(
+                    model, holder.get("error_status", 502),
+                    "upstream responses stream returned an error frame",
+                    elapsed_ms=wall, account=account.uid,
+                    usage=holder.get("usage"), stream=True,
+                    ttft_ms=first_ms,
+                    gen_ms=(wall - first_ms) if first_ms is not None else None,
+                    fp=fp, outcome="failed", realm=realm,
+                    key=self._key_id())
+            else:
+                app.record_upstream_usage(upstream, model, holder.get("usage"), stream=True, elapsed_ms=wall,
+                             ttft_ms=first_ms,
+                             gen_ms=(wall - first_ms) if first_ms is not None else None,
+                             fp=fp, account=account.uid, realm=realm,
+                             key=self._key_id(), effort=effort,
+                             outcome=("failed" if holder.get("empty_reasoning") else "completed"))
         finally:
             # 代跑多轮时 upstream 会被换掉，外层的 with 只认得最开始那一条，
             # 最后一条要在这里收掉。
@@ -343,24 +362,6 @@ class ResponsesRoutes:
                 upstream.close()
             except Exception:
                 pass
-        wall = int((time.time() - t_start) * 1000)
-        if holder.get("failed"):
-            app.record_error(
-                model, holder.get("error_status", 502),
-                "upstream responses stream returned an error frame",
-                elapsed_ms=wall, account=account.uid,
-                usage=holder.get("usage"), stream=True,
-                ttft_ms=first_ms,
-                gen_ms=(wall - first_ms) if first_ms is not None else None,
-                fp=fp, outcome="failed", realm=realm,
-                key=self._key_id())
-        else:
-            app.record_upstream_usage(upstream, model, holder.get("usage"), stream=True, elapsed_ms=wall,
-                         ttft_ms=first_ms,
-                         gen_ms=(wall - first_ms) if first_ms is not None else None,
-                         fp=fp, account=account.uid, realm=realm,
-                         key=self._key_id(), effort=effort,
-                         outcome=("failed" if holder.get("empty_reasoning") else "completed"))
         return
 
     def _responses_nonstream_response(self, upstream, model, custom_names, request_meta, fp, account, t_start, namespace_map=None, base_body=None, session_key=None, realm=None, effort=None, allow_web_tools=True):
@@ -376,52 +377,61 @@ class ResponsesRoutes:
         holder = {"base_messages": (base_body or {}).get("messages"),
                   "base_body": base_body, "realm": realm,
                   "web_sources": sources}
-        while True:
-            try:
-                chat_obj = app.aggregate_stream(upstream, model, None)
-            except wb_codearts.CodeArtsContentBlocked as exc:
-                return codearts_blocked_response(
-                    self, model, exc, t_start, self._key_id(), protocol="responses")
-            except Exception as exc:
-                status = 400 if isinstance(exc, app.StreamRequestError) else 502
-                app.record_error(model, status, str(exc),
-                             elapsed_ms=int((time.time() - t_start) * 1000),
-                             account=account.uid, realm=realm, key=self._key_id())
-                return self._error(status, f"upstream stream error: {exc}",
-                                   "invalid_request_error" if status == 400 else "server_error")
-            calls = app.internal_calls_from_chat(chat_obj, web_tools=web_tools)
-            if not calls:
-                break
-            rounds += 1
-            give_up = rounds > wb_webtools.MAX_WEB_ROUNDS
-            try:
-                upstream.close()
-            except Exception:
-                pass
-            round_message = ((chat_obj.get("choices") or [{}])[0].get("message") or {})
-            try:
-                upstream, account, _ = app.follow_up_with_tool_results(
-                    calls, holder, model, session_key, t_start, drop_tools=give_up,
-                    reasoning_content=round_message.get("reasoning_content"),
-                    **app.key_open_kwargs(getattr(self, "key_entry", None)))
-            except Exception as exc:
-                app.record_error(model, 502, "web tool follow-up failed: %s" % exc,
-                             elapsed_ms=int((time.time() - t_start) * 1000),
-                             account=account.uid, realm=realm, key=self._key_id())
-                return self._error(502, "web tool follow-up failed: %s" % exc)
-            sources = holder.get("web_sources") or sources
-        wall = int((time.time() - t_start) * 1000)
-        result = app.chat_to_response(chat_obj, model, custom_names, request_meta, namespace_map,
-                                  sources=sources)
-        if app.reasoning_only_response(result):
-            app.record_error(model, 502, "upstream returned reasoning without output text",
-                         elapsed_ms=wall, account=account.uid,
-                         usage=chat_obj.get("usage"), stream=False,
-                         fp=fp, outcome="empty_reasoning", realm=realm,
-                         key=self._key_id())
-            return self._error(
-                502, "upstream returned reasoning without output text; retry")
-        app.record_upstream_usage(upstream, model, chat_obj.get("usage"), stream=False, elapsed_ms=wall, fp=fp,
-                     account=account.uid, realm=realm, key=self._key_id(),
-                     effort=effort)
+        original = upstream
+        try:
+            while True:
+                try:
+                    chat_obj = app.aggregate_stream(upstream, model, None)
+                except wb_codearts.CodeArtsContentBlocked as exc:
+                    return codearts_blocked_response(
+                        self, model, exc, t_start, self._key_id(), protocol="responses")
+                except Exception as exc:
+                    status = 400 if isinstance(exc, app.StreamRequestError) else 502
+                    app.record_error(model, status, str(exc),
+                                 elapsed_ms=int((time.time() - t_start) * 1000),
+                                 account=account.uid, realm=realm, key=self._key_id())
+                    return self._error(status, f"upstream stream error: {exc}",
+                                       "invalid_request_error" if status == 400 else "server_error")
+                calls = app.internal_calls_from_chat(chat_obj, web_tools=web_tools)
+                if not calls:
+                    break
+                rounds += 1
+                give_up = rounds > wb_webtools.MAX_WEB_ROUNDS
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
+                round_message = ((chat_obj.get("choices") or [{}])[0].get("message") or {})
+                try:
+                    upstream, account, _ = app.follow_up_with_tool_results(
+                        calls, holder, model, session_key, t_start, drop_tools=give_up,
+                        reasoning_content=round_message.get("reasoning_content"),
+                        **app.key_open_kwargs(getattr(self, "key_entry", None)))
+                except Exception as exc:
+                    app.record_error(model, 502, "web tool follow-up failed: %s" % exc,
+                                 elapsed_ms=int((time.time() - t_start) * 1000),
+                                 account=account.uid, realm=realm, key=self._key_id())
+                    return self._error(502, "web tool follow-up failed: %s" % exc)
+                sources = holder.get("web_sources") or sources
+            wall = int((time.time() - t_start) * 1000)
+            result = app.chat_to_response(chat_obj, model, custom_names, request_meta, namespace_map,
+                                      sources=sources)
+            if app.reasoning_only_response(result):
+                app.record_error(model, 502, "upstream returned reasoning without output text",
+                             elapsed_ms=wall, account=account.uid,
+                             usage=chat_obj.get("usage"), stream=False,
+                             fp=fp, outcome="empty_reasoning", realm=realm,
+                             key=self._key_id())
+                return self._error(
+                    502, "upstream returned reasoning without output text; retry")
+            app.record_upstream_usage(upstream, model, chat_obj.get("usage"), stream=False, elapsed_ms=wall, fp=fp,
+                         account=account.uid, realm=realm, key=self._key_id(),
+                         effort=effort)
+        finally:
+            # The outer context manager only closes the original response.
+            if upstream is not original:
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
         return self._json(200, result)

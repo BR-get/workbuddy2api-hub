@@ -1,6 +1,7 @@
 """Bounded management snapshots for the Go-owned admission and ledger path."""
 import hashlib
 import json
+import math
 import threading
 import time
 from contextlib import closing
@@ -38,6 +39,7 @@ def snapshot(p):
     features = dict(messages=p._anthropic_messages_enabled())
     p.apply_daily_guards()
     p.apply_reserve_credits()
+    guards = wb_settings.credit_guard_config(directory)
     scope = p._representative_text_scope()
     for a in list(p.POOL.accounts):
         if (a.realm not in ("intl", "cn") or not a.enabled
@@ -75,6 +77,23 @@ def snapshot(p):
                              headers=a.headers("chat", model="snapshot"), proxy=a.proxy or "",
                              priority=int(getattr(a, "priority", 0) or 0),
                              expires=int(a.expires_at or 0), models=models))
+        rule = guards.get(a.realm) or guards["global"]
+        if rule["precheck"] or rule["new_session"] or rule["stale_hours"]:
+            balance = a.credits if isinstance(a.credits, dict) else {}
+            stamp = balance.get("updated_at") or balance.get("updated") or 0
+            try:
+                stamp = float(stamp)
+                base, original = getattr(a, "_go_credit_base", (None, None))
+                remain = float(original if base is balance else balance["remain"])
+                if not math.isfinite(remain) or not math.isfinite(stamp):
+                    raise ValueError("invalid credit snapshot")
+            except (KeyError, TypeError, ValueError, OverflowError):
+                stamp, remain = 0, None
+            accounts[-1]["guard"] = dict(
+                remain=remain, updated=stamp / 1000 if stamp > 1e11 else stamp,
+                reserve=a.reserve_credits, new_session=rule["new_session"],
+                precheck=rule["precheck"], stale_hours=rule["stale_hours"],
+                free_models=sorted(a.free_models))
     import wb_deep_providers
     for item in wb_deep_providers.accounts(p):
         if item["realm"] == "embeddings":
@@ -89,7 +108,7 @@ def snapshot(p):
     prompt = wb_prompt.load_prompt(mode, cfg.get("file"), cfg.get("text")) if mode in ("custom", "append") else ""
     if raw != path.read_bytes():
         raise ValueError("settings changed")
-    return dict(keys=keys, accounts=accounts, features=features, media_headers=headers,
+    return dict(keys=keys, accounts=accounts, credit_guard=guards, features=features, media_headers=headers,
                 accounts_dir=str(path.parent), media_budgets=budgets, renew=renew,
                 route_models=routes, embedding_realms=sources,
                 settings=str(path), digest=hashlib.sha256(raw).hexdigest(),
@@ -128,6 +147,13 @@ class UsageObserver:
                 self.p._after_usage_commit(row)
                 a = accounts.get(row.get("account"))
                 if a and row.get("credit", 0) > 0:
+                    # A managed policy snapshot must keep the original balance
+                    # for this refresh. Go already counts local settlements.
+                    # A refresh replaces the credits dict, invalidating the base.
+                    balance = a.credits
+                    if (isinstance(balance, dict)
+                            and getattr(a, "_go_credit_base", (None,))[0] is not balance):
+                        a._go_credit_base = (balance, balance.get("remain"))
                     a.consume_credit(row["credit"])
 
     def tick(self):

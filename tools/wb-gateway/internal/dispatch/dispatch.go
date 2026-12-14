@@ -20,11 +20,14 @@ import (
 )
 
 type Input struct {
-	Secret  string   `json:"secret"`
-	Realm   string   `json:"realm"`
-	Model   string   `json:"model"`
-	Session string   `json:"session"`
-	Exclude []string `json:"exclude"`
+	Cost             float64  `json:"cost,omitempty"`
+	SkipSessionGuard bool     `json:"-"`
+	SkipCreditGuard  bool     `json:"-"`
+	Secret           string   `json:"secret"`
+	Realm            string   `json:"realm"`
+	Model            string   `json:"model"`
+	Session          string   `json:"session"`
+	Exclude          []string `json:"exclude"`
 }
 
 type Config struct {
@@ -50,6 +53,7 @@ type Key struct {
 }
 
 type Account struct {
+	Guard       *CreditGuard      `json:"guard,omitempty"`
 	SourceRealm string            `json:"source_realm,omitempty"`
 	Signing     map[string]string `json:"signing,omitempty"`
 	UID         string            `json:"uid"`
@@ -72,6 +76,7 @@ type Pool struct {
 	round          list.List
 	revision       uint64
 	keys, accounts map[string]int
+	credits        map[string]*creditBalance
 	changed        chan struct{}
 	last           map[string]uint64
 	scores         map[string]int64
@@ -109,6 +114,7 @@ func New() *Pool {
 }
 
 type Lease struct {
+	credit  *creditHold
 	Key     Key     `json:"key"`
 	Account Account `json:"account"`
 	release func(int)
@@ -132,9 +138,10 @@ func Retryable(status int) bool {
 	return false
 }
 
-func (p *Pool) release(key, uid, model string, status int) {
+func (p *Pool) release(key, uid, model string, status int, hold *creditHold) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	hold.finish(0)
 	p.total--
 	decrement(p.keys, key)
 	decrement(p.accounts, uid)
@@ -373,6 +380,13 @@ func (p *Pool) pick(accounts []Account, in Input, id sessionID, limit int, now t
 		if a.Expires != 0 && a.Expires <= now.Unix() {
 			continue
 		}
+		if a.Guard != nil {
+			ready, waiting := p.creditReady(a, creditInput(in, id), now)
+			if !ready {
+				eligible = eligible || waiting
+				continue
+			}
+		}
 		eligible = true
 		if limit > 0 && p.accounts[a.UID] >= limit {
 			continue
@@ -529,6 +543,7 @@ reload:
 					p.enqueue(&ticket, k.ID)
 				}
 				ticket.revision, ticket.model, ticket.candidates = revision, in.Model, accounts
+				ticket.credit = creditInput(in, id)
 				ticket.limit, ticket.accountLimit = k.Limit, cfg.AccountLimit
 			}
 			now := p.now()
@@ -550,9 +565,10 @@ reload:
 				p.accounts[a.UID]++
 				p.sequence++
 				p.last[a.UID] = p.sequence
+				hold := p.reserveCredit(a, in, now)
 				p.mu.Unlock()
 
-				return p.admit(ctx, k, a, in, id, quota, cfg.Revalidate)
+				return p.admit(ctx, k, a, in, id, quota, cfg.Revalidate, hold)
 			}
 			changed := p.changed
 			p.mu.Unlock()
@@ -578,7 +594,7 @@ reload:
 					p.mu.Unlock()
 					continue
 				}
-				ticket = waiter{revision: revision, model: in.Model, limit: k.Limit, accountLimit: cfg.AccountLimit, candidates: accounts}
+				ticket = waiter{revision: revision, model: in.Model, limit: k.Limit, accountLimit: cfg.AccountLimit, candidates: accounts, credit: creditInput(in, id)}
 				p.enqueue(&ticket, k.ID)
 				queued = true
 				p.mu.Unlock()
@@ -606,11 +622,11 @@ reload:
 // Reserve before checking the ledger. In particular a queued caller must see
 // the previous holder's settlement after Release. Roll back every failure,
 // including an unexpected panic in the external reader.
-func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id sessionID, quota func(string) (int64, float64, error), revalidate func(Account) bool) (*Lease, int, error) {
+func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id sessionID, quota func(string) (int64, float64, error), revalidate func(Account) bool, hold *creditHold) (*Lease, int, error) {
 	granted := false
 	defer func() {
 		if !granted {
-			p.release(k.ID, a.UID, in.Model, 0)
+			p.release(k.ID, a.UID, in.Model, 0, hold)
 		}
 	}()
 	status, err := checkQuota(k, quota)
@@ -630,7 +646,7 @@ func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id session
 	now := p.now()
 	expired := a.Expires != 0 && a.Expires <= now.Unix()
 	cooling := p.holdUntil(a.UID, in.Model).After(now)
-	if !expired && !cooling && in.Session != "" {
+	if !expired && !cooling && in.Session != "" && !in.SkipSessionGuard && !in.SkipCreditGuard {
 		p.bind(id, a.UID, now)
 	}
 	p.mu.Unlock()
@@ -642,6 +658,7 @@ func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id session
 	}
 
 	a.Headers = maps.Clone(a.Headers)
+	a.Guard = a.Guard.clone()
 	a.Signing = maps.Clone(a.Signing)
 	a.Models = slices.Clone(a.Models)
 	k.Accounts = slices.Clone(k.Accounts)
@@ -649,8 +666,8 @@ func (p *Pool) admit(ctx context.Context, k Key, a Account, in Input, id session
 	// Keep only the release identity alive, not the config or client input.
 	keyID, uid, model := k.ID, a.UID, in.Model
 	var once sync.Once
-	l := &Lease{Key: k, Account: a, release: func(status int) {
-		once.Do(func() { p.release(keyID, uid, model, status) })
+	l := &Lease{Key: k, Account: a, credit: hold, release: func(status int) {
+		once.Do(func() { p.release(keyID, uid, model, status, hold) })
 	}}
 	granted = true
 	return l, http.StatusOK, nil

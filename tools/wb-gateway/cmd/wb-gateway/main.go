@@ -19,10 +19,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"workbuddy2api-hub/wb-gateway/internal/dispatch"
 )
 
 const (
-	version     = "2.7.0-rc.1"
+	version     = "2.7.0"
 	major       = 1
 	minor       = 0
 	tokenHeader = "X-WB-Internal-Token"
@@ -154,6 +155,21 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case r.Method == "GET" && r.URL.Path == "/credit-guard" && g.deep != nil && g.deep.pool != nil:
+		policy := g.deep.policy.Load()
+		if policy == nil {
+			w.WriteHeader(503)
+			return
+		}
+		accounts := append([]dispatch.Account(nil), policy.Accounts...)
+		for i, a := range accounts {
+			if rule := policy.Guards.resolve(a.Realm); rule != nil && a.Guard != nil {
+				guard := *a.Guard
+				guard.Cost = rule.Fallback
+				accounts[i].Guard = &guard
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "epoch": g.cfg.Epoch, "accounts": g.deep.pool.CreditSnapshot(accounts)})
 	case r.Method == "POST" && r.URL.Path == "/probe" && g.deep != nil:
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second))
 		g.probe(w, r)

@@ -1,5 +1,9 @@
 """Go owns the listener and ledger across Python worker restarts."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
+import threading
+from unittest.mock import patch
 import time
 import unittest
 
@@ -66,3 +70,48 @@ class GoParent(unittest.TestCase):
             self.assertEqual(len(self.rows()), 2)
             self.assertEqual(request(self, "/shutdown", {}, auth)[0], 200)
             self.assertEqual(proc.wait(timeout=20), 0)
+
+    def test_live_credit_hold_and_release(self):
+        for uid in ("mock-cn-acct-1", "mock-cn-acct-2"):
+            file = self.accounts / (uid + ".json")
+            entry = json.loads(file.read_bytes())
+            entry["credits"] = dict(remain=150, updated_at=time.time())
+            auto.replace_json(file, entry)
+        policy = {"global": dict(precheck=True, fallback=128, new_session=100,
+                                 stale_hours=1), "cn": None, "intl": None}
+        inside, resume = threading.Event(), threading.Event()
+        dispatch = self.up._dispatch_chat
+
+        async def hold(*args, **kwargs):
+            inside.set()
+            while not resume.is_set():
+                await asyncio.sleep(.01)
+            await dispatch(*args, **kwargs)
+
+        def accounts():
+            code, data = request(self, "/accounts?realm=cn", headers=auth)
+            self.assertEqual(code, 200)
+            return data["accounts"]
+
+        with self.gateway(panel=True) as proc, patch.object(self.up, "_dispatch_chat", hold):
+            self.wait_panel(True)
+            auth = self.login()
+            try:
+                self.assertEqual(request(self, "/settings", {"credit_guard": policy}, auth)[0], 200)
+                self.assertEqual(request(self, "/settings", headers=auth)[1]["credit_guard"], policy)
+                self.assertEqual(request(self, "/settings/gateway/reload", {}, auth)[0], 200)
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    future = workers.submit(self.exchange, auto.CHAT)
+                    try:
+                        self.assertTrue(inside.wait(5))
+                        held = [r for r in accounts() if r["creditHeld"]]
+                        self.assertEqual(len(held), 1)
+                        self.assertEqual(held[0]["creditHeld"], 128)
+                        self.assertEqual(held[0]["creditGuardState"], "blocked")
+                    finally:
+                        resume.set()
+                    self.assertEqual(future.result(timeout=8)[0], 200)
+                self.assertTrue(all(a["creditHeld"] == 0 for a in accounts()))
+            finally:
+                request(self, "/shutdown", {}, auth)
+                proc.wait(timeout=20)

@@ -21,6 +21,7 @@ import wb_pool_scope
 import wb_activity
 import wb_atrest
 import wb_catalog
+import wb_credit_cost
 import wb_identity
 import wb_settings
 import wb_socks5
@@ -1085,6 +1086,91 @@ def _managed_account_lock(directory, uid):
         os.close(fd)
 
 
+_guard_warning_lock = threading.Lock()
+_guard_warning_after = 0.0
+
+
+def _guard_number(value):
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+class CreditGuard:
+    """One classic inference attempt. The account owns the shared balance lock."""
+
+    def __init__(self, runtime, realm):
+        self.runtime = runtime
+        self.realm = realm
+        directory = getattr(runtime, "ACCOUNTS_DIR", None)
+        self.config = wb_settings.credit_guard(directory, realm) if directory else {}
+        self.held = None
+
+    def _estimate(self, model, body, cost_hint):
+        global _guard_warning_after
+        # Images and video have their own credit pricing (resolution, duration,
+        # references, audio). Never substitute a chat token estimate for it.
+        estimate = (wb_credit_cost.estimate(self.runtime.USAGE_DIR, self.realm, model, body)
+                    if cost_hint is None else cost_hint)
+        cost = max(self.config["fallback"], _guard_number(estimate) or 0)
+        if not cost:
+            with _guard_warning_lock:
+                now = time.monotonic()
+                if now < _guard_warning_after:
+                    return 0
+                _guard_warning_after = now + 300
+            self.runtime.log("Credit guard: no paid model sample or fallback; "
+                             "using existing balance checks")
+        return cost
+
+    def admit(self, account, model, body, new_session=None, cost_hint=None):
+        """None skips the session floor. False denotes a previously bound Chat."""
+        cfg = self.config
+        if not (cfg.get("precheck") or cfg.get("stale_hours")
+                or (new_session is not None and cfg.get("new_session"))):
+            return True
+        if account.model_is_free(model):
+            return True
+        cost = self._estimate(model, body, cost_hint) if cfg["precheck"] else 0
+        with account._balance_lock:
+            state, available = account._credit_guard_state(cfg, session=new_session is not None)
+            if state in ("stale", "blocked") or (new_session and state == "existing_only"):
+                return False
+            if cost and available is not None:
+                if round(available - account.reserve_credits, 10) < cost:
+                    return False
+                account._credit_held += cost
+                self.held = (account, cost)
+            return True
+
+    def bind_response(self, response):
+        # The existing close hook still owns the concurrency slot. Cover stream
+        # aborts and double close without releasing another request's hold.
+        try:
+            close = response.close
+
+            def finish(*args, **kwargs):
+                try:
+                    return close(*args, **kwargs)
+                finally:
+                    self.release()
+
+            response.close = finish
+        except (AttributeError, TypeError):
+            self.release()
+
+    def release(self):
+        held = self.held
+        if held:
+            account, cost = held
+            with account._balance_lock:
+                if self.held is held:
+                    self.held = None
+                    account._credit_held = max(0.0, round(account._credit_held - cost, 10))
+
+
 class Account(object):
     def __init__(self, data, path=None):
         data = data or {}
@@ -1407,6 +1493,7 @@ class Account(object):
         # a request finishing while a refresh is in flight must not wait for
         # the upstream round-trip just to subtract its own spend.
         self._balance_lock = threading.Lock()
+        self._credit_held = 0.0
         # The dashboard snapshots this state while request threads update it.
         # Keep it separate from _refresh_lock, which spans network requests.
         self._throttle_lock = threading.Lock()
@@ -1510,7 +1597,39 @@ class Account(object):
         """Active model cooldowns, ordered by recovery time (epoch seconds)."""
         return self._throttle_snapshot(time.time())[2]
 
-    def public(self):
+    def _credit_guard_state(self, cfg, session=True):
+        """Called under _balance_lock. consume_credit already updates remain."""
+        credits = self.credits if isinstance(self.credits, dict) else {}
+        remain = _guard_number(credits.get("remain"))
+        hours = cfg.get("stale_hours", 0)
+        if hours:
+            stamp = _guard_number(credits.get("updated_at", credits.get("updated")))
+            if stamp and stamp > 1e11:
+                stamp /= 1000
+            now = time.time()
+            if remain is None or not stamp or stamp > now or now - stamp > hours * 3600:
+                return "stale", None
+        if remain is None:
+            return "normal", None
+        available = round(remain - self._credit_held, 10)
+        reserve = self.reserve_credits
+        threshold = cfg.get("new_session", 0) if session else 0
+        below_floor = (reserve > 0 or threshold > 0) and available <= reserve
+        minimum = cfg["fallback"] if cfg.get("precheck") else 0
+        if below_floor or (minimum > 0 and minimum > round(available - reserve, 10)):
+            return "blocked", available
+        if threshold and available <= threshold:
+            return "existing_only", available
+        return "normal", available
+
+    def public(self, guard_config=None):
+        cfg = guard_config
+        if cfg is None:
+            cfg = wb_settings.credit_guard(self.accounts_dir, self.realm) if self.accounts_dir else {}
+        with self._balance_lock:
+            guard_state, _ = self._credit_guard_state(cfg)
+            held = self._credit_held
+            credit_snapshot = self.credits.copy() if isinstance(self.credits, dict) else self.credits
         exp = self.expires_at or jwt_exp(self.access_token)
         now = time.time()
         # 面板徽章与分派必须同口径：下发「当前时刻按 expire_time 算出的秒数」，
@@ -1582,12 +1701,14 @@ class Account(object):
             "lastFailFor": (round(max(0.0, now - self.last_fail_at)) if self.last_fail_at else None),
             "addedAt": self.added_at,
             "file": os.path.basename(self.path) if self.path else None,
-            "credits": self.credits,
+            "credits": credit_snapshot,
             "expiringSeconds": (int(expiring_seconds) if expiring_seconds is not None else None),
             "expiringWindowDays": int(self.expiring_window_days or 0),
             # 账号档位（#505）：面板在「会员类型」旁显示包名与读取时刻。
             "tier": self.tier,
             "reserveCredits": int(self.reserve_credits or 0),
+            "creditGuardState": guard_state,
+            "creditHeld": round(held, 10),
             "reserveCreditsOverride": self.reserve_credits_override,
             # Account-level state, even while an explicitly free model serves.
             "reserveBlocked": self.reserve_blocked(),
@@ -5079,7 +5200,9 @@ class AccountPool(object):
     def list_public(self, realm=None):
         with self._lock:
             accs = self.accounts if (not realm or realm == "all") else [a for a in self.accounts if a.realm == realm]
-            return [a.public() for a in accs]
+            snapshot = list(accs)
+        policies = {r: wb_settings.credit_guard(self.dir, r) for r in {a.realm for a in snapshot}}
+        return [a.public(policies[a.realm]) for a in snapshot]
 
     def get(self, uid):
         with self._lock:
@@ -5650,7 +5773,7 @@ class AccountPool(object):
                    and (allowed is None or a.uid in allowed))
 
     def pick_for_session(self, realm=None, session_key=None, exclude=None, model=None,
-                         page=None, allowed=None, scope=None):
+                         page=None, allowed=None, scope=None, defer_bind=None):
         """Pick the account for one turn of a conversation.
 
         Three shapes, in order of preference:
@@ -5710,7 +5833,10 @@ class AccountPool(object):
         # every account of the page warm, and a binding would pin it back to one
         # (the state it was released from). The page cursor carries its rotation.
         if account and session_key and (page is None or whole_pool_page):
-            self.affinity.bind(session_key, account.uid)
+            if defer_bind is None:
+                self.affinity.bind(session_key, account.uid)
+            else:
+                defer_bind.append(account.uid)
         return account
 
     def pick(self, realm=None, exclude=None, model=None, page=None, allowed=None,

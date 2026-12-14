@@ -1,5 +1,6 @@
 """Pool lifecycle, account views, task progress and proxy discovery. See wb_proxy for runtime composition."""
 
+import http.client
 import json
 import os
 import random
@@ -379,6 +380,24 @@ def account_views(realm=None):
     if not app.POOL:
         return []
     rows = app.POOL.list_public(realm=realm)
+    control = getattr(app, "_HYBRID_CONTROL", None)
+    if control and rows:
+        guards = wb_settings.credit_guard_config(app.ACCOUNTS_DIR)
+        if any(g and (g["new_session"] or g["precheck"] or g["stale_hours"])
+               for g in guards.values()):
+            # The Go parent owns the reservations. Read them once per view,
+            # after releasing the account pool lock. Never block panel access
+            # when the worker is restarting.
+            try:
+                snapshot = control._admin("/credit-guard", .35).get("accounts", {})
+            except (OSError, ValueError, http.client.HTTPException):
+                snapshot = {}
+            for row in rows:
+                state = snapshot.get(row.get("uid")) if isinstance(snapshot, dict) else None
+                if isinstance(state, dict) and state.get("state") in (
+                        "normal", "existing_only", "blocked", "stale"):
+                    row["creditGuardState"] = state["state"]
+                    row["creditHeld"] = state.get("held", 0)
     for row in rows:
         row["poolScope"] = wb_pool_scope.normalize_scope(
             row.get("poolScope"))

@@ -14,6 +14,7 @@ type keyQueue struct {
 }
 
 type waiter struct {
+	credit              creditRequest
 	group, node         *list.Element
 	revision            uint64
 	model               string
@@ -66,6 +67,11 @@ func (p *Pool) turn(self *waiter, now time.Time) bool {
 				a := &w.candidates[i]
 				if a.Expires != 0 && a.Expires <= now.Unix() || w.accountLimit > 0 && p.accounts[a.UID] >= w.accountLimit {
 					continue
+				}
+				if a.Guard != nil {
+					if ready, _ := p.creditReady(a, w.credit, now); !ready {
+						continue
+					}
 				}
 				if !p.holdUntil(a.UID, w.model).After(now) {
 					return false

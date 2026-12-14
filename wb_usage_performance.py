@@ -1091,6 +1091,16 @@ def apply_reserve_credits(refresh=False):
         float(getattr(a, "balance_until", 0.0) or 0.0) > now
         for a in getattr(app.POOL, "accounts", ()) or ()
     )
+    # A guard or an account override can be the only paid-model restriction.
+    # In that case the pool still needs the realm's free model catalogue.
+    on = on or any(getattr(a, "reserve_credits_override", None)
+                   for a in getattr(app.POOL, "accounts", ()) or ())
+    if not on:
+        for realm in ("intl", "cn"):
+            guard = wb_settings.credit_guard(app.ACCOUNTS_DIR, realm)
+            if guard["new_session"] or guard["precheck"] or guard["stale_hours"]:
+                on = True
+                break
     if not on and not refresh and not has_balance_parked:
         return values
     return app.POOL.apply_reserve_credits(

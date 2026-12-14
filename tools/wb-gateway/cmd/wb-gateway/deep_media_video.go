@@ -119,6 +119,12 @@ func (m mediaCall) pollVideo(job *mediaJob, status int, wait bool) (mediaResult,
 			if err := m.g.deep.saveVideo(job); err != nil {
 				return mediaResult{}, err
 			}
+			// With wait=true the submission lease itself settles the debit.
+			debit := 0.0
+			if status != 202 {
+				debit = mediaCredit(usage["credit"])
+			}
+			m.g.deep.pool.FinishVideo(m.account, job.ID, debit)
 			m.finishBudget(job.KeyID, job.Estimate, usage, true)
 			return mediaJSONResult(status, job.Public, usage)
 		}
@@ -315,6 +321,7 @@ func (m mediaCall) video(model string, p map[string]any, r *http.Request) (media
 	if err := d.saveVideo(job); err != nil {
 		return mediaResult{}, err
 	}
+	d.pool.TrackVideo(job.UID, job.ID, job.Estimate, job.Created.Add(24*time.Hour))
 	wait := r.URL.Query().Get("wait")
 	if wait == "" {
 		wait = fmt.Sprint(p["wait"])

@@ -26,7 +26,13 @@ func deepProtocol(route string, body map[string]any, model string, systemPrompt 
 	if strings.TrimSpace(model) == "" || body == nil {
 		return zero, errProtocolInput
 	}
-	fields := "model stream temperature top_p tools tool_choice metadata "
+	// conversation_id is a local affinity hint. Never forward it upstream.
+	if v := body["conversation_id"]; v != nil {
+		if _, ok := v.(string); !ok {
+			return zero, errProtocolInput
+		}
+	}
+	fields := "model stream temperature top_p tools tool_choice metadata conversation_id "
 	switch route {
 	case "chat":
 		fields += "messages max_tokens max_completion_tokens stream_options stop seed n top_k min_p frequency_penalty presence_penalty repetition_penalty response_format parallel_tool_calls functions function_call user logprobs top_logprobs logit_bias reasoning_effort reasoningEffort thinking prompt_cache_key cache_retention context_length context_window"

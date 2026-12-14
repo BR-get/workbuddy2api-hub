@@ -4,6 +4,8 @@ import base64
 from urllib.parse import urlparse, parse_qs
 import re
 import time
+import wb_accounts
+import wb_classic_media
 import wb_media
 import wb_media_client
 import wb_pool_scope
@@ -298,6 +300,7 @@ class MediaRoutes:
         if not allowed_now:
             return self._rate_limited(app.MediaRateLimited(wait))
 
+        guard = wb_accounts.CreditGuard(app, prepared["realm"])
         cost_hint = app.media_image_cost_hint(prepared["model"]["id"])
         spend_ok, spend_why = app.media_key_spend_allow(
             self._key_id(), cost_hint, int(config.get("daily_credits_per_key") or 0))
@@ -311,9 +314,13 @@ class MediaRoutes:
         tried = 0
         try:
             while tried < app.MEDIA_ROTATE_MAX:
+                guard.release()
                 try:
-                    account = self._pick_media_account(
-                        prepared["realm"], prepared["model"]["id"], cost_hint, excluded)
+                    model_id = prepared["model"]["id"]
+                    account = wb_classic_media.guarded_media_pick(
+                        guard, lambda avoid: self._pick_media_account(
+                            prepared["realm"], model_id, cost_hint, avoid),
+                        excluded, model_id, prepared["body"], cost_hint)
                 except wb_media.MediaError as exc:
                     return self._media_error(exc)
                 started_at = time.time()
@@ -341,6 +348,8 @@ class MediaRoutes:
             return self._error(502, "media request failed on every account",
                                "server_error")
         finally:
+            if guard:
+                guard.release()
             app.release_media_slot()
 
     def _media_image_body(self, outcome, prepared, account):
@@ -515,6 +524,13 @@ class MediaRoutes:
                               % queued["id"])
             return self._json(202, public)
 
+        guard = wb_accounts.CreditGuard(app, realm)
+
+        def pick_video(avoid):
+            return wb_classic_media.guarded_media_pick(
+                guard, lambda skip: self._pick_media_account(realm, model["id"], cost_hint, skip),
+                avoid, model["id"], body, cost_hint)
+
         if not app.acquire_media_slot():
             return self._error(503, "media slots busy (%d in flight); retry shortly"
                                % app.MEDIA_SLOTS, "server_error")
@@ -525,11 +541,11 @@ class MediaRoutes:
                 account = None
                 if busy:
                     try:
-                        account = self._pick_media_account(realm, model["id"], cost_hint, busy)
+                        account = pick_video(busy)
                     except wb_media.MediaError:
                         account = None
                 if account is None:
-                    account = self._pick_media_account(realm, model["id"], cost_hint, set())
+                    account = pick_video(set())
             except wb_media.MediaError as exc:
                 return self._media_error(exc)
             started_at = time.time()
@@ -547,7 +563,9 @@ class MediaRoutes:
             account.note_success(model=model["id"])
             task = store.create(model["id"], params, account.uid, body,
                                 submission["taskId"], realm=realm,
-                                key=self._key_id())
+                                key=self._key_id(),
+                                **({"release_credit": guard.release} if guard.held else {}))
+            guard = None  # The store owns the hold until cancellation or terminal usage.
             app.log("media: 已提交生视频任务 %s（%s，%d 秒，预估 %.0f 积分，%.1f 秒）"
                 % (task["id"], model["id"], params["seconds"], cost_hint,
                    time.time() - started_at), tag="media")
@@ -564,6 +582,8 @@ class MediaRoutes:
                 public = self._media_task_public(done or task)
             return self._json(202, public)
         finally:
+            if guard:
+                guard.release()
             app.release_media_slot()
 
     def _media_task_visible(self, task):

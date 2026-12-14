@@ -1022,6 +1022,63 @@ LIMIT_REALMS = ("intl", "cn")
 LIMIT_SCOPES = ("global",) + LIMIT_REALMS
 LIMITS_KEY = "limits"
 
+_CREDIT_GUARD_DEFAULT = {"new_session": 0, "precheck": False, "fallback": 0, "stale_hours": 0}
+
+
+def _credit_guard_scope(scope, raw):
+    """Every explicit scope is a complete policy, including explicit zeroes."""
+    if not isinstance(raw, dict) or raw.keys() != _CREDIT_GUARD_DEFAULT.keys():
+        raise ValueError("credit_guard.%s requires new_session, precheck, fallback and stale_hours" % scope)
+    if not isinstance(raw["precheck"], bool):
+        raise ValueError("credit_guard.%s.precheck must be true or false" % scope)
+    hours = raw["stale_hours"]
+    if type(hours) is not int or not 0 <= hours <= 8760:
+        raise ValueError("credit_guard.%s.stale_hours must be an integer in [0, 8760]" % scope)
+    for key in ("new_session", "fallback"):
+        value = raw[key]
+        if type(value) not in (int, float) or not 0 <= value <= 100_000_000:
+            raise ValueError("credit_guard.%s.%s must be a number in [0, 100000000]" % (scope, key))
+    return dict(raw)
+
+
+def validate_credit_guard(raw):
+    """Validate a full replacement. Omitted regional overrides revert to inheritance."""
+    if not isinstance(raw, dict) or raw.keys() - set(LIMIT_SCOPES):
+        raise ValueError("credit_guard must be an object with global and optional intl, cn")
+    return {scope: None if scope != "global" and raw.get(scope) is None
+            else _credit_guard_scope(scope, raw.get(scope)) for scope in LIMIT_SCOPES}
+
+
+def credit_guard_config(accounts_dir):
+    """Read without migrating old installations or exposing mutable cached values."""
+    raw = load(accounts_dir).get("credit_guard")
+    config = {"global": dict(_CREDIT_GUARD_DEFAULT), "intl": None, "cn": None}
+    if isinstance(raw, dict):
+        for scope in LIMIT_SCOPES:
+            if raw.get(scope) is not None:
+                try:
+                    config[scope] = _credit_guard_scope(scope, raw[scope])
+                except ValueError:
+                    # Ignore a malformed hand-edited scope without losing other scopes.
+                    pass
+    return config
+
+
+def credit_guard(accounts_dir, realm=None):
+    config = credit_guard_config(accounts_dir)
+    if realm in LIMIT_REALMS and config[realm] is not None:
+        return config[realm]
+    return config["global"]
+
+
+def set_credit_guard(accounts_dir, raw):
+    config = validate_credit_guard(raw)
+    with _lock:
+        data = load(accounts_dir)
+        data["credit_guard"] = config
+        save(accounts_dir, data)
+    return config
+
 # Guards whose global default is not "off". Every key still reads 0 as off;
 # only the expiring-credits window ships enabled, because 0 would make the
 # preference a silent no-op until someone turned it on by hand.

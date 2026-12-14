@@ -26,6 +26,7 @@ def panel_options(app):
         "gateway_wizard": os.environ.get("WB_WIZARD_ENABLED") == "1",
         "limits": wb_settings.limits_snapshot(app.ACCOUNTS_DIR),
         "reserve_credits": wb_settings.reserve_credits(app.ACCOUNTS_DIR),
+        "credit_guard": wb_settings.credit_guard_config(app.ACCOUNTS_DIR),
         "daily_token_limit": wb_settings.daily_token_limit(app.ACCOUNTS_DIR),
         "daily_credit_limit": wb_settings.daily_credit_limit(app.ACCOUNTS_DIR),
         "model_daily_token_limit": wb_settings.model_daily_token_limit(app.ACCOUNTS_DIR),
@@ -251,6 +252,12 @@ def apply_options(app, handler, payload, reply):
 
 
 def _limits_and_schedule(app, handler, payload, reply):
+    if "credit_guard" in payload:
+        try:
+            wb_settings.validate_credit_guard(payload["credit_guard"])
+        except ValueError as exc:
+            return handler._error(400, str(exc), "invalid_request_error")
+
     if "auth_disabled" in payload:
         wb_settings.set_auth_disabled(app.ACCOUNTS_DIR, payload.get("auth_disabled"))
         reply["auth_disabled"] = bool(payload.get("auth_disabled"))
@@ -311,8 +318,11 @@ def _limits_and_schedule(app, handler, payload, reply):
         reply[key] = wb_settings.limit_value(app.ACCOUNTS_DIR, key)
     if limits_payload is not None:
         reply["limits"] = wb_settings.limits_snapshot(app.ACCOUNTS_DIR)
+    if "credit_guard" in payload:
+        reply["credit_guard"] = wb_settings.set_credit_guard(app.ACCOUNTS_DIR, payload["credit_guard"])
+        touched.add("credit_guard")
     if touched:
-        if "reserve_credits" in touched:
+        if touched.intersection(("reserve_credits", "credit_guard")):
             app.apply_reserve_credits(refresh=True)
         if any(k in touched for k in ("daily_token_limit", "daily_credit_limit",
                                       "model_daily_token_limit")):

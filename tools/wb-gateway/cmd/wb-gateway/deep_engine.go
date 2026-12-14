@@ -25,6 +25,7 @@ import (
 // managed mode the supervisor only
 // publishes policy changes; no request or billing decision is sent to it.
 type deepPolicy struct {
+	Guards       creditScopes `json:"credit_guard,omitempty"`
 	zone         *time.Location
 	daily        map[string]dailyGuard
 	Renew        map[string]int64           `json:"renew"`
@@ -134,6 +135,9 @@ func (d *deepEngine) install(p *deepPolicy) bool {
 		if !p.current() {
 			return false
 		}
+	}
+	if !p.Guards.valid() || d.loadCreditSpend(p) != nil {
+		return false
 	}
 	if d.pool == nil {
 		// Policy-only engines have no waiters.
@@ -454,6 +458,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		if input.Session == "" {
 			input.Session = chatString(body["conversation_id"])
 		}
+		d.projectCreditCosts(p, &cfg, &input, routeName, chat, videoRead, body)
 		return cfg, input, nil
 	}
 	var remainingCredit float64
@@ -519,6 +524,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			return
 		}
 		a := lease.Account
+		if chat && a.Guard != nil && a.Guard.Precheck && a.Guard.Cost == 0 && a.Guard.Applies(input.Model, false) {
+			notifyMissingRate()
+		}
 		provider := a.Realm == "codearts" || a.Realm == "raccoon" || routeName == "embeddings"
 		var plan nativePlan
 		if chat && !provider {
@@ -704,6 +712,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		return
 	}
 	terminal = true
+	lease.SettleCredits(mediaCredit(row["credit"]))
 	if probe != nil {
 		probe.id = rid
 	}
