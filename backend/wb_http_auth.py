@@ -1,6 +1,7 @@
 """RequestAuth mixin for the public gateway. See wb_proxy for runtime composition."""
 
 from urllib.parse import urlparse, parse_qs
+import os
 import time
 import urllib.error
 import urllib.request
@@ -63,7 +64,16 @@ class RequestAuth:
         """True when the request carries a right key (or no key is needed)."""
         # An authenticated panel session also unlocks the management APIs,
         # so the browser never has to keep the API key in localStorage.
-        if self._panel_ok():
+        #
+        # NOTE (2026-12-15): use the strict check here, not _panel_ok(): the
+        # loopback trust added there is for the local dashboard only; letting
+        # it satisfy _key_ok() would let any local process call the inference
+        # endpoints without an API key.
+        try:
+            token = self._panel_token()
+        except AttributeError:
+            token = ""
+        if app.PANEL.valid(token):
             return True
         if getattr(getattr(self, 'server', None), 'managed_panel', False) is True:
             # Inference keys belong to the Go listener. Never fall through
@@ -259,6 +269,39 @@ class RequestAuth:
         return token
 
     def _panel_ok(self):
+        # PATCHED-BY-OPS (2026-12-15): loopback trust for the local panel.
+        # Ported from the 2.2.7 gateway (production 2026-11-27, hardened
+        # 2026-11-30). Without it every local dashboard call needs a session
+        # token, which breaks the operator's local-only workflow.
+        #
+        # OFF BY DEFAULT. The upstream test suite asserts that a request with
+        # no panel session gets 401 even from loopback, and that contract is
+        # worth keeping: it means the bypass can only be enabled deliberately,
+        # by the operator, in the unit file. Production sets
+        # WB_PANEL_LOOPBACK_OPEN=1; a fresh checkout or a test run does not.
+        #
+        # Deliberately narrow when enabled: peer must be loopback AND the Host
+        # header must be a loopback name AND, when the browser sends Origin /
+        # Sec-Fetch-Site, they must be same-origin. That closes DNS-rebinding
+        # and cross-site request paths to the panel.
+        if os.environ.get("WB_PANEL_LOOPBACK_OPEN", "").strip().lower() in ("1", "on", "true", "yes"):
+            peer = (getattr(self, "client_address", None) or ("",))[0]
+            if peer in ("127.0.0.1", "::1"):
+                raw_host = (self.headers.get("Host") or "").strip().lower()
+                if raw_host.startswith("["):
+                    host_only = raw_host.split("]", 1)[0] + "]"
+                else:
+                    host_only = raw_host.split(":", 1)[0]
+                if host_only in ("127.0.0.1", "localhost", "[::1]"):
+                    origin = (self.headers.get("Origin") or "").strip().lower()
+                    origin_ok = True
+                    if origin:
+                        origin_host = urlparse(origin).hostname or ""
+                        origin_ok = origin_host in ("127.0.0.1", "localhost", "::1")
+                    sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                    sec_ok = (not sec_site) or (sec_site in ("same-origin", "same-site", "none"))
+                    if origin_ok and sec_ok:
+                        return True
         return app.PANEL.valid(self._panel_token())
 
     @staticmethod

@@ -53,6 +53,15 @@ func (g *gateway) deepProvider(w http.ResponseWriter, r *http.Request, account d
 	if err != nil {
 		return nil, 400, err
 	}
+	// PATCHED-BY-OPS (2026-12-15): prompt + output reservation must fit the
+	// model's context window, or CodeArts answers the same opaque
+	// "The request param is invalid" it uses for a malformed body. Shrink the
+	// reservation when possible; refuse only when even the minimum cannot fit.
+	if route != "embeddings" {
+		if msg := fitContextWindow(payload, model, nil); msg != "" {
+			return nil, 400, errors.New(msg)
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 400, errProviderInput
