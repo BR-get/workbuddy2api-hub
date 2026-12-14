@@ -451,6 +451,13 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		if realm == "" {
 			realm = r.URL.Query().Get("realm")
 		}
+		// PATCHED-BY-OPS (2026-12-15): only auto-route when the client said
+		// nothing explicit. An X-Realm header / ?realm= value is an operator
+		// instruction and must never be overridden; the key-bound realm is
+		// applied later in dispatch and wins over everything.
+		if realm == "" && chat {
+			realm = autoRouteRealm(model, p.Accounts, p.RouteModels, "")
+		}
 		if realm == "" {
 			realm = p.Default
 		}
