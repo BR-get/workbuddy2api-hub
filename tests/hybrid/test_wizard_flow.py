@@ -156,7 +156,8 @@ class WizardFlow(unittest.TestCase):
 
     def wait_for_go(self, job):
         headers = {"X-WB-Upgrade-ID": job} if job else {}
-        deadline = time.monotonic() + 45
+        started = time.monotonic()
+        deadline = started + 45
         phases = []
         while time.monotonic() < deadline:
             self.assertIsNone(self.proc.poll(), "launcher exited during upgrade")
@@ -167,13 +168,15 @@ class WizardFlow(unittest.TestCase):
                 if job:
                     self.assertEqual(info["total"], len(self.history))
                 phases.append(info["phase"])
-            else:
+            elif phases or time.monotonic() - started >= 3:
                 health = self.poll("/health")
                 # Wait for the actual Go panel, even if a temporary listener responds.
                 if health and health.get("autonomous") and health.get("ok") and health.get("panel"):
                     self.assertTrue(phases, "no same-origin upgrade progress observed")
                     return
-            time.sleep(.05)
+            # With just two rows, Linux can finish within a single 25 ms
+            # listener cycle. Prioritize progress until the first sample.
+            time.sleep(.05 if phases else .005)
         self.fail(f"Go panel did not become healthy, observed phases: {phases[-10:]}")
 
     def check_backup(self, name):
