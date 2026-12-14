@@ -51,6 +51,9 @@ func diskSettings(raw []byte, p *deepPolicy) error {
 	if next.Prompt, next.ReplacePrompt, ok = diskPrompt(m); !ok {
 		return errors.New("invalid gateway prompt")
 	}
+	if next.Upstream, ok = diskUpstream(m); !ok {
+		return errors.New("invalid gateway upstream timeouts")
+	}
 	var messages bool
 	if !m.read("enable_anthropic_messages", &messages) {
 		return errors.New("invalid gateway Messages flag")
@@ -80,7 +83,7 @@ func diskSupportedGuards(m diskFields) bool {
 		switch name {
 		case "launcher_key", "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "chat_concurrency", "limits",
 			"daily_token_limit", "daily_credit_limit", "model_daily_token_limit", "reserve_credits",
-			"enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt":
+			"enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt", "upstream":
 			continue
 		}
 		n := strings.ToLower(strings.TrimSpace(name))

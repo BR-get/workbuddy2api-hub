@@ -381,7 +381,7 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 	g.mu.Lock()
 	g.attempts++
 	g.mu.Unlock()
-	timer := time.AfterFunc(budget(u.HeaderMS, 30*time.Second), func() { cancel(errHeader) })
+	timer := time.AfterFunc(budget(u.HeaderMS, defaultHeaderTimeoutSeconds*time.Second), func() { cancel(errHeader) })
 	started := time.Now()
 	res, err := g.upstream.RoundTrip(g.trace(req))
 	timer.Stop()
@@ -446,10 +446,10 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 			return out
 		}
 		if !p.Stream {
-			bodyTimer := time.AfterFunc(budget(u.BodyMS, 180*time.Second), func() { cancel(errBody) })
+			bodyTimer := time.AfterFunc(budget(u.BodyMS, defaultBodyTimeoutSeconds*time.Second), func() { cancel(errBody) })
 			defer bodyTimer.Stop()
 		}
-		src := idleReader{res.Body, budget(u.IdleMS, 180*time.Second), cancel}
+		src := idleReader{res.Body, budget(u.IdleMS, defaultIdleTimeoutSeconds*time.Second), cancel}
 		out.nativeResult, err = translateNative(p, src, emit)
 		out.kind = "stream_error"
 		if err == nil && ctx.Err() == nil {

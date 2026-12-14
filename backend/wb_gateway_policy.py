@@ -108,9 +108,20 @@ def snapshot(p):
     prompt = wb_prompt.load_prompt(mode, cfg.get("file"), cfg.get("text")) if mode in ("custom", "append") else ""
     if raw != path.read_bytes():
         raise ValueError("settings changed")
+    stored_upstream = json.loads(raw.decode("utf-8-sig")).get("upstream")
+    up_cfg = wb_settings.upstream_config(directory)
+    upstream_policy = dict(
+        header_timeout_seconds=up_cfg["header_timeout_seconds"],
+        idle_timeout_seconds=up_cfg["idle_timeout_seconds"],
+        body_timeout_seconds=up_cfg["body_timeout_seconds"],
+        body_timeout_explicit=isinstance(stored_upstream, dict) and "body_timeout_seconds" in stored_upstream,
+        body_timeout_by_effort=up_cfg["body_timeout_by_effort"],
+        body_timeout_by_model=up_cfg["body_timeout_by_model"],
+        body_timeout_by_model_effort=up_cfg["body_timeout_by_model_effort"],
+    )
     return dict(keys=keys, accounts=accounts, credit_guard=guards, features=features, media_headers=headers,
                 accounts_dir=str(path.parent), media_budgets=budgets, renew=renew,
-                route_models=routes, embedding_realms=sources,
+                route_models=routes, embedding_realms=sources, upstream=upstream_policy,
                 settings=str(path), digest=hashlib.sha256(raw).hexdigest(),
                 default_realm=p.CURRENT_REALM, deny=wb_settings.ip_blacklist(directory),
                 aliases={k.lower(): v for k, v in wb_settings.effective_model_aliases(directory).items()},

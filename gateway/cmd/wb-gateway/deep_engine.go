@@ -49,6 +49,7 @@ type deepPolicy struct {
 	Deny          []string                     `json:"deny"`
 	Since         int64                        `json:"since"`
 	Headers       map[string]map[string]string `json:"media_headers"`
+	Upstream      deepUpstreamTimeouts         `json:"upstream,omitempty"`
 }
 type deepEngine struct {
 	renewMu      sync.Mutex
@@ -547,6 +548,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			plan.Upstream.URL = a.URL
 			plan.Upstream.Proxy = a.Proxy
 			plan.Upstream.AccountUID = a.UID
+			plan.Upstream.HeaderMS = p.Upstream.headerMS()
+			plan.Upstream.IdleMS = p.Upstream.idleMS(model, plan.Effort)
+			plan.Upstream.BodyMS = p.Upstream.bodyMS(model, plan.Effort)
 			if err = prepareDeepWire(&plan, a.Headers, p.Profiles[a.UID], wireModel); err != nil {
 				status = 500
 				reject(status, "request encoding failed")
