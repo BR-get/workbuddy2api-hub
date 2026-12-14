@@ -10283,8 +10283,7 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
 }
 </style>
 <style>
-#pulse{display:none}
-html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:16px;margin:16px 0}
+#pulse:not(.console-view-hidden){display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:16px;margin:16px 0}
 #pulse:has(#pulseHealth[hidden]){grid-template-columns:minmax(0,1fr)}
 #pulse section{min-width:0;margin:0;padding:18px 20px}
 .pulse-head,.pulse-caption,.pulse-count,#accountSheet header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
@@ -10316,7 +10315,7 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
 #sheetRequests article{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere;font-size:13px}
 #sheetRequests article span{text-align:right}
 @media(max-width:960px){
-  html[data-ui="next"] #pulse{grid-template-columns:minmax(0,1fr);gap:10px}
+  #pulse:not(.console-view-hidden){grid-template-columns:minmax(0,1fr);gap:10px}
   #pulse section,#accountSheet{padding:14px}
   #pulseMetrics button,#accountSheet .sheet-kpis div{padding:7px}
   #pulseMetrics b,.sheet-kpis b{font-size:15px}
@@ -11061,7 +11060,7 @@ html[data-ui="next"] #pulse{display:grid;grid-template-columns:minmax(0,2fr) min
       <div class="pulse-caption"><span>按网关时间</span><output id="pulseValue"></output></div>
     </section>
     <section id="pulseHealth">
-      <div class="pulse-head"><h2>账号概况</h2><button class="sec mini" onclick="nextGo('accounts')">查看账号</button></div>
+      <div class="pulse-head"><h2>账号概况</h2><button class="sec mini" onclick="openPulseAccounts()">查看账号</button></div>
       <div class="pulse-track" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="pulse-count"><span>可用</span><b>—</b></div>
       <div class="pulse-count"><span>需关注</span><b>—</b></div>
@@ -19223,8 +19222,22 @@ function colKind(id, i, rows, nCols){
   return inferColKind(rows, i);
 }
 
+// 在计算账号指纹、选择分页路径之前同步用户上次的选择。
+function syncAccountSort(id){
+  const before = SORT_STATE[id];
+  try{
+    const raw = localStorage.getItem(SORT_KEY_PREFIX + id);
+    const m = raw && /^(\d+):(asc|desc)$/.exec(raw);
+    if(m && (before?.col !== Number(m[1]) || before.dir !== m[2])){
+      SORT_STATE[id] = {col: Number(m[1]), dir: m[2]};
+      return true;
+    }
+  }catch(e){}
+  return false;
+}
+
 /* 按当前选中的列重排表体。返回各列的类型（给账号表分页记下全量口径用）。 */
-function applyTableSort(id, rootEl, force){
+function applyTableSort(id, rootEl){
   if(SORT_DENY_TABLES.has(id)) return;
   // rootEl：账号表分页时先在一个游离节点里把全部账号排好再切页（见 renderAccounts），
   // 那张表不在文档里，按 id 取不到。
@@ -19257,15 +19270,6 @@ function applyTableSort(id, rootEl, force){
   const fixedKinds = (id === 'accounts' && !rootEl) ? ACCT_FIXED_KINDS : null;
   const kinds = (fixedKinds && fixedKinds.length === ths.length)
     ? fixedKinds : ths.map((th, i) => colKind(id, i, body, ths.length));
-  // 账号表是 5 秒重绘的：以 localStorage 里用户点过的选择为准，
-  // 防止内存态被别的渲染路径改掉后，自动刷新把顺序变成另一列（如“活动逆序”）。
-  if(id === 'accounts'){
-    try{
-      const raw = localStorage.getItem(SORT_KEY_PREFIX + id);
-      const m = raw && /^(\d+):(asc|desc)$/.exec(raw);
-      if(m) SORT_STATE[id] = {col: Number(m[1]), dir: m[2]};
-    }catch(e){}
-  }
   const st = SORT_STATE[id] || null;
   ths.forEach((th, i) => {
     const kind = kinds[i];
@@ -19304,7 +19308,7 @@ function applyTableSort(id, rootEl, force){
         '<span class="' + cls + '" aria-hidden="true">' + want + '</span>');
     }
   });
-  if((fixedKinds && !force) || !st || !kinds[st.col]) return kinds;
+  if(kinds === fixedKinds || !st || !kinds[st.col]) return kinds;
   const kind = kinds[st.col];
   const dir = st.dir === 'asc' ? 1 : -1;
   const sorted = units.slice(pinN)
@@ -19340,7 +19344,10 @@ function applyAllTableSorts(){
   if(!document.querySelectorAll) return;
   Array.from(document.querySelectorAll('table')).forEach(t => {
     const id = sortTableId(t);
-    if(id) applyTableSort(id, null, id === 'accounts');
+    if(id === 'accounts' && !ACCT_GROUP_MODE && syncAccountSort(id)){
+      // 另一标签页更改了排序。整表重新切页，不能只改当前页的箭头或行序。
+      renderAccounts();
+    } else if(id) applyTableSort(id);
   });
 }
 
@@ -21291,11 +21298,13 @@ function renderAccounts(){
   ACCT_TOTAL_PAGES = ACCT_GROUP_MODE ? 1 : Math.max(1, Math.ceil(list.length / ACCT_PAGE_SIZE));
   if(ACCT_PAGE > ACCT_TOTAL_PAGES) ACCT_PAGE = ACCT_TOTAL_PAGES;
   if(ACCT_PAGE < 1) ACCT_PAGE = 1;
+  if(!ACCT_GROUP_MODE) syncAccountSort('accounts');
   const fp = accountsRenderFp();
   if(skipIfSame && fp === lastAccountsFp) return;
   lastAccountsFp = fp;
   document.getElementById('acctCount').textContent =
     list.length ? ('（' + viewName + '共 ' + list.length + ' 个，启用 ' + usable + ' 个）') : '';
+  ACCT_FIXED_KINDS = null;
   if(!list.length){
     if(unfilteredCount){
       box.innerHTML = '<div class="console-filter-empty"><span>没有符合当前条件的账号</span><button type="button" class="sec mini" onclick="clearAccountFilters()">清除筛选</button></div>';
@@ -21337,7 +21346,6 @@ function renderAccounts(){
     + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   const pager = (!ACCT_GROUP_MODE && ACCT_TOTAL_PAGES > 1) ? acctPagerHtml(list.length) : '';
   const lo = (ACCT_PAGE - 1) * ACCT_PAGE_SIZE;
-  ACCT_FIXED_KINDS = null;
   if(ACCT_GROUP_MODE){
     box.innerHTML = tableHtml(accountRowsGrouped(list)) + pager;
   } else if(ACCT_TOTAL_PAGES > 1 && SORT_STATE.accounts){
@@ -24625,6 +24633,14 @@ function restorePageNavHash(){
 // accounts/settings.json（accounts_collapsed），不用 localStorage。
 let _accountsCollapsed = false;
 
+function openPulseAccounts(){
+  if(window.__NEXT_UI__) return nextGo('accounts');
+  if(accountsSeparateTab()) switchMainTab('accounts');
+  // 查看只定位到标题，展开或收起由用户通过标题按钮决定。
+  const toggle = document.getElementById('accountsToggle');
+  toggle?.focus?.({preventScroll:true});
+  toggle?.scrollIntoView?.({block:'center'});
+}
 function accountsSectionBody(){
   return document.getElementById('accountsBody');
 }
