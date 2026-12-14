@@ -505,6 +505,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	var usage map[string]any
 	var final []byte
 	var contentType string
+	var errKind string
 	var first time.Duration
 	outcome := "completed"
 	streaming, _ := body["stream"].(bool)
@@ -669,8 +670,10 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			lease = nil
 			continue
 		}
+		errKind = out.kind
 		outcome = "failed"
-		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" {
+		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" &&
+			out.kind != "header_timeout" && out.kind != "transport_error" {
 			if len(usage) == 0 {
 				outcome = "unresolved"
 			} else {
@@ -708,6 +711,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		failureMessage = errContentBlocked.Error()
 		row["message"] = failureMessage
 		row["error_code"] = "81011"
+	} else if outcome == "failed" && (errKind == "header_timeout" || errKind == "transport_error") {
+		failureMessage = "upstream " + strings.ReplaceAll(errKind, "_", " ")
+		row["message"] = errKind
 	}
 	if err = d.store.Commit(rid, row); err != nil {
 		if written.status == 0 || streaming {

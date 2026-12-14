@@ -672,7 +672,8 @@ func (g *gateway) runNative(w streamWriter, r *http.Request, id string, p native
 		outcome, out.status, out.kind = "client_aborted", 499, "client_aborted"
 	case context.Cause(ctx) == errLease:
 		outcome, out.status, out.kind = "unresolved", 503, "lease_expired"
-	case out.kind == "http_error" || out.kind == "invalid_plan" || out.kind == "dial_error":
+	case out.kind == "http_error" || out.kind == "invalid_plan" || out.kind == "dial_error" ||
+		out.kind == "header_timeout" || out.kind == "transport_error":
 		outcome = "failed"
 	case out.kind != "" && len(out.Usage) > 0:
 		outcome = "upstream_aborted"

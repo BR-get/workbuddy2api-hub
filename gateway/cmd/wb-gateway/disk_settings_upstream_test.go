@@ -106,7 +106,10 @@ func TestDeepEngineAppliesPolicyHeaderTimeout(t *testing.T) {
 		p.Digest = saveAuthority(t, file, map[string]float64{"header_timeout_seconds": headerSec})
 		p.Limit, p.WaitMS = 4, 2000
 		p.Keys = []dispatch.Key{{Enabled: true, Secret: "synthetic", ID: "key"}}
-		p.Accounts = []dispatch.Account{{Enabled: true, UID: "account", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock"}}}
+		p.Accounts = []dispatch.Account{
+		{Enabled: true, UID: "account-1", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-1"}},
+		{Enabled: true, UID: "account-2", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-2"}},
+	}
 		if !g.deep.install(p) {
 			t.Fatal("install failed")
 		}
@@ -126,8 +129,70 @@ func TestDeepEngineAppliesPolicyHeaderTimeout(t *testing.T) {
 		t.Fatalf("expected 200/unblocked with 2s header timeout; got code=%d blocked=%t unresolved=%d", code, blocked, unresolved)
 	}
 
-	// Tighter configured header timeout actually takes effect (proving deep_engine wires HeaderMS).
-	if code, blocked, unresolved := run(0.02); code != 503 || !blocked || unresolved != 1 {
-		t.Fatalf("expected 503/blocked with 20ms header timeout; got code=%d blocked=%t unresolved=%d", code, blocked, unresolved)
+	// Tighter configured header timeout returns 504 for that request without blocking the whole gateway.
+	if code, blocked, unresolved := run(0.02); code != 504 || blocked || unresolved != 0 {
+		t.Fatalf("expected 504/unblocked with 20ms header timeout; got code=%d blocked=%t unresolved=%d", code, blocked, unresolved)
+	}
+}
+
+func TestDeepEnginePreHeaderTransportErrorDoesNotBlockGateway(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		io.Copy(io.Discard, r.Body)
+		if calls == 1 {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	g := newGateway(bootstrap{Token: "local", Epoch: "test", Internal: "http://127.0.0.1:1", NativeRoutes: []string{"chat"}})
+	defer g.transport.CloseIdleConnections()
+	defer g.upstream.CloseIdleConnections()
+	g.deep = mediaEngine(t, mediaDB(t), "test")
+	g.deep.standalone = true
+	file := filepath.Join(t.TempDir(), "settings.json")
+	p := &deepPolicy{
+		Settings: file,
+		Default:  "cn",
+		Upstream: defaultUpstreamTimeouts(),
+	}
+	p.Digest = saveAuthority(t, file, map[string]int{"v": 1})
+	p.Limit, p.WaitMS = 4, 2000
+	p.Keys = []dispatch.Key{{Enabled: true, Secret: "synthetic", ID: "key"}}
+	p.Accounts = []dispatch.Account{
+		{Enabled: true, UID: "account-1", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-1"}},
+		{Enabled: true, UID: "account-2", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-2"}},
+	}
+	if !g.deep.install(p) {
+		t.Fatal("install failed")
+	}
+
+	req1 := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"demo","messages":[{"role":"user","content":"hi"}]}`))
+	req1.Header.Set("Authorization", "Bearer synthetic")
+	rec1 := httptest.NewRecorder()
+	g.deepRequest(rec1, req1, "chat")
+	_, unresolved, err := g.deep.store.Counts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec1.Code != 502 || g.deep.blocked.Load() || unresolved != 0 {
+		t.Fatalf("expected 502/unblocked on pre-header disconnect; got code=%d blocked=%t unresolved=%d", rec1.Code, g.deep.blocked.Load(), unresolved)
+	}
+
+	// Gateway remains unblocked and serves subsequent requests normally.
+	req2 := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"demo","messages":[{"role":"user","content":"hi again"}]}`))
+	req2.Header.Set("Authorization", "Bearer synthetic")
+	rec2 := httptest.NewRecorder()
+	g.deepRequest(rec2, req2, "chat")
+	if rec2.Code != 200 || g.deep.blocked.Load() {
+		t.Fatalf("expected follow-up request 200; got code=%d blocked=%t", rec2.Code, g.deep.blocked.Load())
 	}
 }
