@@ -75,7 +75,9 @@ wb_egress.py
 wb_embeddings.py
 wb_external_api.py
 wb_fingerprint.py
+wb_gateway_control.py
 wb_gateway_runtime.py
+wb_gateway_supervisor.py
 wb_identity.py
 wb_ipintel.py
 wb_keyquota.py

@@ -24,6 +24,7 @@ import copy
 import errno
 import gzip
 import hashlib
+import hmac
 import heapq
 import http.client
 import io
@@ -1713,6 +1714,27 @@ def _proxy_header_ip(value):
         return str(ipaddress.ip_address(text))
     except ValueError:
         return None
+_HYBRID_IPC_TOKEN = ""
+_HYBRID_CONTROL = None
+_HYBRID_SUPERVISOR = None
+
+
+def _is_verified_internal_request(headers):
+    token = _HYBRID_IPC_TOKEN
+    if not token or not headers:
+        return False
+    supplied = str(headers.get("X-WB-Internal-Token") or "").strip()
+    return bool(supplied) and hmac.compare_digest(supplied, token)
+
+
+def _hybrid_client_ip(headers, peer_ip):
+    if _is_verified_internal_request(headers):
+        raw = _proxy_header_ip(headers.get("X-WB-Client-IP"))
+        if raw:
+            return raw
+    return None
+
+
 def login_rate_limit_key(peer_ip, headers):
     """限流键：对端可信时取代理头里的真实客户端 IP，否则取对端地址。
 
@@ -1722,6 +1744,9 @@ def login_rate_limit_key(peer_ip, headers):
     """
     if not peer_is_trusted(peer_ip):
         return peer_ip
+    via_hybrid = _hybrid_client_ip(headers, peer_ip)
+    if via_hybrid:
+        return via_hybrid
     real = _proxy_header_ip(headers.get("X-Real-IP") if headers else None)
     if real:
         return real
@@ -25054,8 +25079,10 @@ class Handler(BaseHTTPRequestHandler):
         # 避免自增死循环刷屏与日志污染。遇 4xx/5xx 异常或所有非 GET 业务操作依然如实记录。
         try:
             status_code = int(args[1]) if len(args) > 1 and str(args[1]).isdigit() else 200
+            req_path = (getattr(self, "path", None) or (args[0] if args else "")).split("?")[0]
+            if status_code < 400 and req_path.startswith("/_internal/gateway/"):
+                return
             if status_code < 400 and getattr(self, "command", "GET") == "GET":
-                req_path = (getattr(self, "path", None) or (args[0] if args else "")).split("?")[0]
                 quiet_prefixes = (
                     "/logs", "/usage", "/accounts", "/scheduler",
                     "/health", "/panel/status", "/realm", "/favicon.ico"
@@ -25958,6 +25985,9 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_OPTIONS(self):
+        raw_path = (getattr(self, "path", "") or "").split("?", 1)[0]
+        if raw_path.startswith("/_internal/gateway/"):
+            return self._error(404, "not found", "invalid_request_error")
         reject_ip = getattr(self, "_reject_blacklisted_ip", None)
         if reject_ip is not None and reject_ip():
             return
@@ -25970,6 +26000,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
     def do_GET(self):
+        raw_path = (getattr(self, "path", "") or "").split("?", 1)[0]
+        if raw_path.startswith("/_internal/gateway/"):
+            if not _is_verified_internal_request(getattr(self, "headers", None)) or _HYBRID_CONTROL is None:
+                return self._error(404, "not found", "invalid_request_error")
+            return _HYBRID_CONTROL.handle("GET", raw_path, self)
         reject_ip = getattr(self, "_reject_blacklisted_ip", None)
         if reject_ip is not None and reject_ip():
             return
@@ -26521,6 +26556,12 @@ class Handler(BaseHTTPRequestHandler):
         # 随进程释放，下次启动走原来的启动脚本。
         def _bye():
             time.sleep(0.4)
+            sup = _HYBRID_SUPERVISOR
+            if sup is not None:
+                try:
+                    sup.shutdown(timeout_sec=10.0)
+                except Exception:
+                    pass
             try:
                 sys.stdout.flush()
             except Exception:
@@ -30984,7 +31025,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _agents_client_allowed(self):
         """本请求的来源地址能不能用一键配置（判定见模块级 agents_client_allowed）。"""
-        return agents_client_allowed(getattr(self, "client_address", None))
+        peer = getattr(self, "client_address", None)
+        via_hybrid = _hybrid_client_ip(
+            getattr(self, "headers", None),
+            peer[0] if peer else "",
+        )
+        if via_hybrid:
+            return agents_client_allowed((via_hybrid, 0))
+        return agents_client_allowed(peer)
 
     def _agents_base_url_hint(self):
         """Best guess at the URL a local client should point at.
@@ -33665,6 +33713,11 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self):
+        raw_path = (getattr(self, "path", "") or "").split("?", 1)[0]
+        if raw_path.startswith("/_internal/gateway/"):
+            if not _is_verified_internal_request(getattr(self, "headers", None)) or _HYBRID_CONTROL is None:
+                return self._error(404, "not found", "invalid_request_error")
+            return _HYBRID_CONTROL.handle("POST", raw_path, self)
         reject_ip = getattr(self, "_reject_blacklisted_ip", None)
         if reject_ip is not None and reject_ip():
             return
@@ -35076,6 +35129,10 @@ def _parse_cli_args():
                     help="only check whether a proxy already listens on the port and "
                          "print what the launcher should say, then exit "
                          "(0 = one is running, 3 = the port is free)")
+    ap.add_argument("--gateway-engine", choices=("python", "go"), default=None,
+                    help="data-plane engine override: python (default) or go")
+    ap.add_argument("--gateway-native-routes", default=None,
+                    help="comma-separated Go native routes (chat,responses,messages)")
     args = ap.parse_args()
     return args
 
@@ -35506,6 +35563,14 @@ def _start_usage_warmup():
 
 
 def _serve_forever(args):
+    import wb_gateway_supervisor
+    engine = wb_gateway_supervisor.resolve_engine(args, ACCOUNTS_DIR)
+    if engine == "go":
+        return wb_gateway_supervisor.serve_hybrid(args, sys.modules[__name__])
+    return _serve_forever_python(args)
+
+
+def _serve_forever_python(args):
     global USAGE_BOARD, USAGE_DB, _USAGE_UPGRADE_BYTES
     try:
         server = GatewayServer((args.host, args.port), Handler)

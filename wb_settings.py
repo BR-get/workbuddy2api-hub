@@ -4806,6 +4806,67 @@ def set_ip_blacklist(accounts_dir, entries):
     return cleaned
 
 
+GATEWAY_ENGINE_KEY = "gateway_engine"
+GATEWAY_ENGINE_VALUES = ("python", "go")
+GATEWAY_NATIVE_ROUTES_KEY = "gateway_native_routes"
+GATEWAY_NATIVE_ROUTE_VALUES = ("chat", "responses", "messages")
+
+
+def gateway_engine(accounts_dir):
+    """Configured data-plane engine ('python' or 'go', default 'python')."""
+    raw = str(load(accounts_dir).get(GATEWAY_ENGINE_KEY) or "").strip().lower()
+    return raw if raw in GATEWAY_ENGINE_VALUES else "python"
+
+
+def set_gateway_engine(accounts_dir, engine):
+    """Validate and persist the configured gateway engine."""
+    val = str(engine or "").strip().lower()
+    if val not in GATEWAY_ENGINE_VALUES:
+        raise ValueError("gateway_engine must be 'python' or 'go'")
+    with _lock:
+        data = load(accounts_dir)
+        data[GATEWAY_ENGINE_KEY] = val
+        save(accounts_dir, data)
+    return val
+
+
+def gateway_native_routes(accounts_dir):
+    """Configured Go-native route whitelist (default empty)."""
+    raw = load(accounts_dir).get(GATEWAY_NATIVE_ROUTES_KEY)
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        name = str(item or "").strip().lower()
+        if name in GATEWAY_NATIVE_ROUTE_VALUES and name not in out:
+            out.append(name)
+    return out
+
+
+def set_gateway_native_routes(accounts_dir, routes):
+    """Validate and persist Go-native route whitelist."""
+    if isinstance(routes, str):
+        items = [x.strip() for x in routes.split(",") if x.strip()]
+    elif isinstance(routes, (list, tuple)):
+        items = list(routes)
+    else:
+        raise ValueError("gateway_native_routes must be a list or comma-separated string")
+    out = []
+    for item in items:
+        name = str(item or "").strip().lower()
+        if not name:
+            continue
+        if name not in GATEWAY_NATIVE_ROUTE_VALUES:
+            raise ValueError(f"unsupported native route: {name!r}")
+        if name not in out:
+            out.append(name)
+    with _lock:
+        data = load(accounts_dir)
+        data[GATEWAY_NATIVE_ROUTES_KEY] = out
+        save(accounts_dir, data)
+    return out
+
+
 class PanelSessions(object):
     """In-memory bearer tokens handed out after a successful panel login.
 
