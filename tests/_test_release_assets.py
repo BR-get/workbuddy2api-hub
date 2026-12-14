@@ -255,7 +255,8 @@ class SourceLayoutTests(unittest.TestCase):
         import runpy
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # Windows TEMP may contain an 8.3 alias such as RUNNER~1.
+            root = Path(directory).resolve()
             (root / "backend").mkdir()
             (root / "frontend").mkdir()
             module = root / "backend" / "wb_layout.py"
