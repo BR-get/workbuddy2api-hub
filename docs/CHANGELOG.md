@@ -1,3 +1,11 @@
+## v2.7.0-rc.1
+
+- 首个 2.7 候选版。Go 原生网关负责 Chat、Responses、Messages、流式转发和用量结算，Python 提供管理面板与回退入口。
+- 新增旧版升级向导、转换进度、备份与核对。升级前保留原程序和全部数据，避免两个进程同时写入同一账本。
+- 传统布局恢复负载与趋势显示，保持账号排序。CodeArts 81011 审核拒答不再触发换号或冷却。
+- 优化等待调度时的账号筛选，减少临时分配。安装候选版后可识别同版本号的稳定版。
+- 仅提供完整 Windows 包、独立网关和 Docker 候选镜像。详见 [升级说明](hybrid/RC1-Upgrade.md)。
+
 ## v2.6.1
 
 - **纯 Python 标准库 SOCKS5 代理隧道支持**（[#99](https://github.com/niyouqianma/workbuddy2api-hub/issues/99)）：

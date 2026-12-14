@@ -975,8 +975,8 @@ def request_install(tag, current_version, port=8788, lan=False, repo=None):
     if not available():
         raise UpdateError("当前部署不支持便携版一键更新")
     target = _version_tuple(tag)
-    current = _version_tuple("v" + str(current_version or "").strip().lstrip("v"))
-    if target is None or current is None or target <= current:
+    from wb_updates import is_newer
+    if target is None or not is_newer(tag, current_version):
         raise UpdateError("目标版本无效或不高于当前版本")
     state = status()
     if state.get("state") in ACTIVE_STATES:

@@ -91,7 +91,11 @@ def parse_version(text):
 def is_newer(candidate, current):
     """candidate 是否严格新于 current；任一边不可解析就是 False。"""
     left, right = parse_version(candidate), parse_version(current)
-    return bool(left and right and left > right)
+    if left and right:
+        return left > right
+    # Only the installed version may be an RC. Never offer a remote RC.
+    rc = re.fullmatch(r"(v?[0-9]+\.[0-9]+\.[0-9]+)-rc\.[1-9][0-9]*", str(current or "").strip())
+    return bool(left and rc and left >= parse_version(rc.group(1)))
 
 
 def safe_url(value):

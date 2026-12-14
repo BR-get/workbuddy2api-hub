@@ -72,6 +72,9 @@ jobs:
   # Same assertion tests.yml makes, repeated here because the release must not
   # depend on another workflow's file staying shaped the way it is today.
   version:
+    # RC assets are staged after hybrid verification and published as a
+    # prerelease. The stable OpenWrt pipeline requires numeric versions.
+    if: github.event_name != 'push' || !contains(github.ref_name, '-rc.')
     name: tag matches source version
     runs-on: ubuntu-latest
     outputs:

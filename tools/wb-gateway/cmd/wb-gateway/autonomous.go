@@ -427,7 +427,7 @@ func runDisk(ctx context.Context, args []string, output io.Writer) (result error
 	defer func() { cancel(); <-stopped }()
 	// Only a ready management worker can confirm a portable update.
 	appVersion := os.Getenv("WB_UPGRADE_VERSION")
-	reportVersion := os.Getenv("WB_UPGRADE_LAUNCH") == "1" && regexp.MustCompile(`^[0-9]+[.][0-9]+[.][0-9]+$`).MatchString(appVersion)
+	reportVersion := os.Getenv("WB_UPGRADE_LAUNCH") == "1" && regexp.MustCompile(`^[0-9]+[.][0-9]+[.][0-9]+(-rc[.][1-9][0-9]*)?$`).MatchString(appVersion)
 	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.URL.Path == "/health" {
 			if reportVersion && g.panel != nil && g.panel.peer.Load() != nil {

@@ -1,6 +1,6 @@
 """Offline Windows update from the v2.6.1 tag to a synthetic v2.6.2.
 
-py -3.11 -B tests/hybrid/check_online_upgrade.py path/to/M20.7-portable.zip
+py -3.11 -B tests/hybrid/check_online_upgrade.py path/to/current-portable.zip
 
 Only the old listener and GitHub transport are stand-ins. The detached helper,
 checksum, backup, installation, BAT restart, panel login and wizard are real.
@@ -97,8 +97,10 @@ def prepare(base, package):
     (base / MANIFEST).write_text(json.dumps(dict(root=app.name, version="2.6.1", files=names)))
     with zipfile.ZipFile(package) as src, zipfile.ZipFile(base / ASSET, "x") as out:
         manifest = json.loads(src.read(MANIFEST))
-        if manifest["root"] != app.name or manifest["version"] != "2.6.1":
-            raise ValueError("expected M20.7 portable package")
+        source = (ROOT / "wb_proxy.py").read_bytes()
+        server = re.search(rb'server_version = "wb-proxy/([^"]+)"', source)
+        if not server or manifest["root"] != app.name or manifest["version"] != server[1].decode():
+            raise ValueError("expected portable package matching this checkout")
         for entry in src.namelist():
             if entry.startswith("wb-proxy/python/"):
                 src.extract(entry, base)
@@ -110,7 +112,7 @@ def prepare(base, package):
             if "/" not in name and name.endswith((".py", ".bat")):
                 data = (ROOT / name).read_bytes()
             if name == "wb_proxy.py":
-                data, count = re.subn(rb'server_version = "wb-proxy/2\.6\.1"',
+                data, count = re.subn(re.escape(server[0]),
                                       b'server_version = "wb-proxy/2.6.2"', data)
                 if count != 1:
                     raise ValueError("expected one server version")

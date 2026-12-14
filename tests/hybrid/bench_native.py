@@ -39,7 +39,7 @@ def options(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  allow_abbrev=False)
     ap.add_argument("--run", action="store_true", required=True, help="Explicitly start local traffic")
-    ap.add_argument("--levels", type=int, nargs="+", choices=LEVELS)
+    ap.add_argument("--levels", type=int, nargs="+", choices=(*LEVELS, 32))
     ap.add_argument("--profile", choices=("short", "sse", "both"), default="both")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, help="Requests per worker per matrix cell (1-100)")

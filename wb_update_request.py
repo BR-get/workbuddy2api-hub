@@ -293,8 +293,8 @@ def request_install(tag, current_version, port=8788, lan=False, repo=None):
     if not install_enabled():
         raise UpdateRequestError("安装更新服务尚未配置")
     target = _version_tuple(tag)
-    current = _version_tuple("v" + str(current_version or "").strip().lstrip("v"))
-    if target is None or current is None or target <= current:
+    from wb_updates import is_newer
+    if target is None or not is_newer(tag, current_version):
         raise UpdateRequestError("目标版本无效或不高于当前版本")
 
     if not _systemd_enabled() and not external_enabled():

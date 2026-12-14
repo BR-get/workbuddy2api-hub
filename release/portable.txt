@@ -35,6 +35,7 @@ docs/hybrid/Report-M20.5.md
 docs/hybrid/Report-M20.6.md
 docs/hybrid/Report-M20.7.md
 docs/hybrid/Report-M20.8.md
+docs/hybrid/RC1-Upgrade.md
 dashboard.html
 console_tail.py
 ops/aliyun/install-updater.sh

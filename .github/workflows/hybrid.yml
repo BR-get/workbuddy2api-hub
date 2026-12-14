@@ -150,7 +150,14 @@ jobs:
           assert {v["target"] for v in service["volumes"]} == {"/app/accounts", "/app/usage"}
           '
           done
-      - name: Exercise legacy volumes, keep Python, upgrade to Go and restart offline
+      - name: Check out the frozen v2.6.1 data writer
+        uses: actions/checkout@v4
+        with:
+          ref: e0518b73cfe6fead67fbe49b9aa231bf19f44ea5
+          path: baseline261
+          persist-credentials: false
+      - run: docker build --platform linux/${{ matrix.arch }} -t wb-hybrid:baseline261 baseline261
+      - name: Upgrade legacy volumes and restore the pre-upgrade ZIP offline
         shell: bash
         run: |
           set -euo pipefail
@@ -164,21 +171,44 @@ jobs:
               if (( ${#volumes[@]} )); then docker volume rm "${volumes[@]}" >/dev/null; fi
             }
             trap cleanup EXIT
-            opts=(--network none --pull=never -e PORT=18080 -e WB_DOCKER_FIXTURE=isolated-ci
-                  -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 -e WB_CREDITS_WARM_START=0)
-            for dir in accounts usage subbridge-data; do
-              volume=$(docker volume create)
-              volumes+=("$volume")
-              opts+=(-v "$volume:/app/$dir")
-            done
-            docker run --rm -i "${opts[@]}" wb-hybrid:test python - seed "$storage" < "$fixture"
-            for stage in keep upgrade restart; do
-              echo "$storage: $stage"
+            common=(--network none --pull=never -e PORT=18080 -e WB_DOCKER_FIXTURE=isolated-ci
+                    -e WB_PROXY_CATALOG_REMOTE=off -e WB_USAGE_WARMUP=0 -e WB_CREDITS_WARM_START=0)
+            transfer=$(docker volume create)
+            volumes+=("$transfer")
+            fresh_roots() {
+              local dir volume
+              opts=("${common[@]}")
+              for dir in accounts usage subbridge-data; do
+                volume=$(docker volume create)
+                volumes+=("$volume")
+                opts+=(-v "$volume:/app/$dir")
+              done
+            }
+            offline() {
+              docker run --rm -i "${opts[@]}" -v "$transfer:/transfer" \
+                -v "$PWD/$fixture:/app/check_docker_upgrade.py:ro" \
+                "$1" python - "$2" "$storage" < tests/hybrid/check_rc_restore.py
+            }
+            boot() {
+              echo "$storage: $1"
               cid=$(docker run -d "${opts[@]}" wb-hybrid:test)
-              docker exec -i "$cid" python - "$stage" "$storage" < "$fixture"
+              docker exec -i "$cid" python - "$1" "$storage" < "$fixture"
               docker stop -t 45 "$cid" >/dev/null
               [[ $(docker inspect -f '{{.State.ExitCode}}' "$cid") == 0 ]]
               docker rm -v "$cid" >/dev/null
               cid=
-            done
+            }
+            fresh_roots
+            offline wb-hybrid:baseline261 seed
+            boot keep
+            boot upgrade
+            boot restart
+            offline wb-hybrid:test export
+            fresh_roots
+            offline wb-hybrid:test schedule
+            # Only the normal entrypoint may apply the pending restore.
+            boot restart
+            offline wb-hybrid:test restored
+            boot restart
+            offline wb-hybrid:test restarted
           ); done
