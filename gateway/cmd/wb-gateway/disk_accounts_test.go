@@ -152,3 +152,44 @@ func TestDiskAccountsIntlFlashAliasDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskAccountsDynamicCatalogAndNewModels(t *testing.T) {
+	dir := t.TempDir()
+	catDir := t.TempDir()
+	t.Setenv("WB_CN_CHAT_UPSTREAM", "")
+	t.Setenv("WB_PROXY_CATALOG_DIR", catDir)
+	exp := time.Now().Unix() + 300
+	payload, _ := json.Marshal(map[string]any{"sub": "intl-cat", "exp": exp, "iss": "https://www.workbuddy.ai"})
+	token := "header." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+	saveAuthority(t, filepath.Join(dir, "intl.json"), map[string]any{"accessToken": token, "product": "cli"})
+	saveAuthority(t, filepath.Join(catDir, "product-config-intl.json"), map[string]any{
+		"data": map[string]any{
+			"models": []map[string]any{
+				{"id": "hy4flash"},
+				{"id": "hy4flash-free"},
+				{"id": "future-chat-v9"},
+				{"id": "auto"},
+				{"id": "wb-lite"},
+				{"id": "codewise-jump"},
+				{"id": "kling-video-v3"},
+				{"id": "minimax-video-h3", "tags": []string{"text-to-video"}},
+				{"id": "img-only", "imageGeneration": map[string]any{}},
+			},
+		},
+	})
+	p := &deepPolicy{}
+	if e := diskAccounts(dir, []byte("{}"), p); e != nil || len(p.Accounts) != 1 {
+		t.Fatalf("dynamic catalog failed: %v", e)
+	}
+	models := p.Accounts[0].Models
+	for _, want := range []string{"hy4flash", "hy4flash-free", "hy4std", "minimax-m4", "glm-5.4", "future-chat-v9"} {
+		if !slices.Contains(models, want) {
+			t.Fatalf("expected %q in intl models, got %v", want, models)
+		}
+	}
+	for _, reject := range []string{"auto", "wb-lite", "codewise-jump", "kling-video-v3", "minimax-video-h3", "img-only"} {
+		if slices.Contains(models, reject) {
+			t.Fatalf("non-chat model %q leaked into intl models: %v", reject, models)
+		}
+	}
+}

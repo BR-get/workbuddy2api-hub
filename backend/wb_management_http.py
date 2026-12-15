@@ -35,14 +35,28 @@ def initialize(runtime):
 
 def _gateway_same_origin(headers):
     # Go preserves the public Host when forwarding to the private HTTP panel.
-    # Do not use forwarding headers or the private listener's address.
+    # Do not use forwarding headers for the host or the private listener's address.
     if hasattr(headers, "get_all") and any(
             len(headers.get_all(name, [])) > 1 for name in ("Host", "Origin", "Sec-Fetch-Site")):
         return False
     host = headers.get("Host", "")
-    return (re.fullmatch(r"(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?", host) is not None
-            and headers.get("Origin", "").lower() == "http://" + host.lower()
-            and headers.get("Sec-Fetch-Site", "same-origin") == "same-origin")
+    if re.fullmatch(r"(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?", host) is None:
+        return False
+    sec_fetch = headers.get("Sec-Fetch-Site")
+    if sec_fetch is not None and sec_fetch != "same-origin":
+        return False
+    origin = headers.get("Origin", "").lower()
+    host_low = host.lower()
+    if origin == "http://" + host_low:
+        return True
+    if origin == "https://" + host_low:
+        if sec_fetch == "same-origin":
+            return True
+        if hasattr(headers, "get_all") and len(headers.get_all("X-Forwarded-Proto", [])) > 1:
+            return False
+        forwarded_proto = headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        return forwarded_proto == "https"
+    return False
 
 
 class ManagementRoutes:

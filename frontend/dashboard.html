@@ -3909,6 +3909,10 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '逐个窗口的原始值（先按账号，再跨账号汇总）': 'Raw values per window (averaged per account first, then across accounts)',
     '复制为征集格式': 'Copy as collection format',
     '暂无撞线样本。': 'No cap samples yet.',
+    '（点击展开明细）': '(click to expand)',
+    '组 /': 'groups /',
+    '条样本': 'samples',
+    '最近 ': 'latest ',
     '更新时间:': 'Updated:',
     '更新时间: -': 'Updated: -',
     '最低保留积分': 'Minimum reserved credits',
@@ -5935,6 +5939,10 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "逐个窗口的原始值（先按账号，再跨账号汇总）": "逐個視窗的原始值（先按帳號，再跨帳號彙總）",
     "复制为征集格式": "複製為徵集格式",
     "暂无撞线样本。": "暫無撞線樣本。",
+    "（点击展开明细）": "（點擊展開明細）",
+    "组 /": "組 /",
+    "条样本": "條樣本",
+    "最近 ": "最近 ",
     "注意：估算由撞线样本反推的预算与本地用量得出，本身有误差；开启后接近耗尽的账号会明显多接流量，也可能更早撞到上游限额（撞线后该模型停用到上游给出的恢复时刻）。": "注意：估算由撞線樣本反推的預算與本地用量得出，本身有誤差；開啟後接近耗盡的帳號會明顯多接流量，也可能更早撞到上游限額（撞線後該模型停用到上游給出的恢復時刻）。",
     "启用优先调度": "啟用優先排程",
     "已启用：剩余用量接近耗尽的组合优先调度": "已啟用：剩餘用量接近耗盡的組合優先排程",
@@ -19947,7 +19955,7 @@ async function postJSON(url, body, opts){
   if(opts && opts.keepSessionOn401 && r.status === 401 && errMsg && errMsg !== 'panel password required'){
     throw new Error(errMsg);
   }
-  if(r.status === 401 || r.status === 403){
+  if(r.status === 401 || (r.status === 403 && errMsg !== 'same_origin_required')){
     if(sentToken === PANEL_TOKEN) panelSessionLost();
     throw new Error('unauthorized');
   }
@@ -32728,17 +32736,31 @@ const emptyRow = '<tr><td colspan="6" style="text-align:center;color:var(--dim)"
     if(!groups.length){
       sampleBody.textContent = '暂无撞线样本。';
     } else {
-      sampleBody.innerHTML = groups.map(b => {
+      const opened = new Set();
+      if(typeof sampleBody.querySelectorAll === 'function'){
+        sampleBody.querySelectorAll('details[data-sample-key][open]').forEach(d => {
+          opened.add(d.getAttribute('data-sample-key'));
+        });
+      }
+      const totalSamples = groups.reduce((acc, b) => acc + b.samples_list.length, 0);
+      const header = '<div style="margin-bottom:6px;color:var(--dim)">共 '
+        + groups.length + ' 组 / ' + totalSamples + ' 条样本 （点击展开明细）</div>';
+      sampleBody.innerHTML = header + groups.map(b => {
+        const key = String(b.realm || '') + '|' + String(b.model || '');
         const rows = b.samples_list.map(s =>
-          '<div style="margin-left:12px">'
+          '<div style="margin-left:16px">'
           + esc((s.at_iso || '').slice(5, 16)) + ' · '
           + esc((s.account || '').slice(0, 8)) + ' · '
           + fmtTok(s.sample) + ' tok</div>').join('');
-        return '<div style="margin:6px 0"><b>'
+        const latest = (b.samples_list.map(s => s.at_iso || '').filter(Boolean).sort().slice(-1)[0] || '').slice(5, 16);
+        return '<details class="remaining-sample-group" data-sample-key="' + esc(key) + '"'
+          + (opened.has(key) ? ' open' : '') + ' style="margin:4px 0">'
+          + '<summary style="cursor:pointer"><b>'
           + esc(b.realm === 'cn' ? '国内版' : '国际版') + ' / ' + esc(b.model)
           + '</b> <span style="color:var(--dim)">n=' + b.n
-          + ' · ' + fmtTok(b.min) + ' ~ ' + fmtTok(b.max) + '</span>'
-          + rows + '</div>';
+          + ' · ' + fmtTok(b.min) + ' ~ ' + fmtTok(b.max)
+          + (latest ? ' · 最近 ' + esc(latest) : '') + '</span></summary>'
+          + rows + '</details>';
       }).join('');
     }
   }
