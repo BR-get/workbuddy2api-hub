@@ -35,9 +35,9 @@ func deepProtocol(route string, body map[string]any, model string, systemPrompt 
 	fields := "model stream temperature top_p tools tool_choice metadata conversation_id "
 	switch route {
 	case "chat":
-		fields += "messages max_tokens max_completion_tokens stream_options stop seed n top_k min_p frequency_penalty presence_penalty repetition_penalty response_format parallel_tool_calls functions function_call user logprobs top_logprobs logit_bias reasoning_effort reasoningEffort thinking prompt_cache_key cache_retention context_length context_window"
+		fields += "messages max_tokens max_completion_tokens stream_options stop seed n top_k min_p frequency_penalty presence_penalty repetition_penalty response_format parallel_tool_calls functions function_call user logprobs top_logprobs logit_bias reasoning_effort reasoningEffort thinking prompt_cache_key cache_retention context_length context_window store prompt_cache_retention"
 	case "responses":
-		fields += "input instructions max_output_tokens reasoning reasoning_effort text parallel_tool_calls seed store include user prompt_cache_key truncation"
+		fields += "input instructions max_output_tokens reasoning reasoning_effort text parallel_tool_calls seed store include user prompt_cache_key prompt_cache_retention truncation"
 	case "messages":
 		fields += "messages system max_tokens stop_sequences thinking output_config top_k"
 	default:
@@ -45,6 +45,16 @@ func deepProtocol(route string, body map[string]any, model string, systemPrompt 
 	}
 	if !protocolKeys(body, fields) {
 		return zero, errProtocolField
+	}
+	if v := body["store"]; v != nil {
+		if _, ok := v.(bool); !ok {
+			return zero, errProtocolField
+		}
+	}
+	if v := body["prompt_cache_retention"]; v != nil {
+		if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {
+			return zero, errProtocolField
+		}
 	}
 	if v := body["model"]; v != nil && strings.TrimSpace(chatString(v)) == "" {
 		return zero, errProtocolInput

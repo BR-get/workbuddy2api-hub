@@ -349,6 +349,8 @@ python -X utf8 tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ### Unreleased
 
+- 修复 Go 网关在 `/v1/chat/completions` 和 `/v1/responses` 中拒绝 OpenAI 标准字段 `store` 与 `prompt_cache_retention` 的问题；两项均按类型校验且仅作客户端提示，不转发至上游。
+
 #### v2.7.1
 
 - 新增 Windows x64 整理版。解压后双击 `WorkBuddy2API.exe`，数据在 `data/`，运行组件在 `internal/`。从旧版迁移前请停服备份，按[迁移指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/release/windows_clean.md)将数据复制到新目录。

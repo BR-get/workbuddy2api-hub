@@ -61,6 +61,30 @@ func TestDeepProtocolChat(t *testing.T) {
 	}
 }
 
+func TestDeepProtocolClientHints(t *testing.T) {
+	for _, tc := range []struct {
+		name, route, raw string
+	}{
+		{"chat-store-false", "chat", `{"messages":[{"role":"user","content":"hi"}],"store":false}`},
+		{"chat-store-true", "chat", `{"messages":[{"role":"user","content":"hi"}],"store":true}`},
+		{"chat-store-null", "chat", `{"messages":[{"role":"user","content":"hi"}],"store":null}`},
+		{"chat-retention-24h", "chat", `{"messages":[{"role":"user","content":"hi"}],"store":false,"prompt_cache_retention":"24h"}`},
+		{"chat-retention-in-memory", "chat", `{"messages":[{"role":"user","content":"hi"}],"prompt_cache_retention":"in_memory"}`},
+		{"chat-retention-null", "chat", `{"messages":[{"role":"user","content":"hi"}],"prompt_cache_retention":null}`},
+		{"responses-store-and-retention", "responses", `{"input":"hi","store":false,"prompt_cache_retention":"24h"}`},
+		{"responses-retention-null", "responses", `{"input":"hi","store":true,"prompt_cache_retention":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, out := protocolTestPlan(t, tc.route, tc.raw, "gpt-6-astra")
+			for _, k := range []string{"store", "prompt_cache_retention"} {
+				if _, exists := out[k]; exists {
+					t.Fatalf("client-only field %q leaked upstream: %v", k, out)
+				}
+			}
+		})
+	}
+}
+
 func TestDeepProtocolResponsesReplay(t *testing.T) {
 	p, out := protocolTestPlan(t, "responses", `{
  "model":"public","stream":true,"instructions":"client instruction","store":false,
@@ -163,15 +187,25 @@ func TestDeepProtocolReject(t *testing.T) {
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"n":2}`},
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"stream":"false"}`},
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"max_tokens":-2}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"store":"false"}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"store":1}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"prompt_cache_retention":24}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"prompt_cache_retention":""}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"prompt_cache_retention":" "}`},
 		{"chat", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"file:///x"}}]}]}`},
 		{"responses", `{"input":"x","previous_response_id":"resp_1"}`},
 		{"responses", `{"input":"x","tools":[{"type":"web_search"}]}`},
 		{"responses", `{"input":"x","tools":[{"type":"namespace","name":"ns","tools":[]}]}`},
 		{"responses", `{"input":[{"type":"compaction","encrypted_content":"sensitive"}]}`},
 		{"responses", `{"input":"x","store":"true"}`},
+		{"responses", `{"input":"x","prompt_cache_retention":24}`},
+		{"responses", `{"input":"x","prompt_cache_retention":""}`},
+		{"responses", `{"input":"x","prompt_cache_retention":" "}`},
 		{"responses", `{"input":"x","tools":[{"type":"function","name":"x","parameters":{"$ref":"https://invalid"}}]}`},
 		{"messages", `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","data":"abc"}}]}]}`},
 		{"messages", `{"messages":[{"role":"user","content":"x"}],"tools":[{"type":"web_search_20250305","name":"web_search"}]}`},
+		{"messages", `{"messages":[{"role":"user","content":"x"}],"store":false}`},
+		{"messages", `{"messages":[{"role":"user","content":"x"}],"prompt_cache_retention":"24h"}`},
 	} {
 		plan, err := deepProtocol(tc.route, protocolTestBody(t, tc.raw), "mock", "fixture")
 		if err == nil || len(plan.Upstream.Body) > 0 || strings.Contains(err.Error(), "sensitive") {
