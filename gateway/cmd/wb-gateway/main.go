@@ -30,6 +30,17 @@ const (
 	epochHeader = "X-WB-Internal-Epoch"
 	ipHeader    = "X-WB-Client-IP"
 	maxFrame    = 2 << 20
+	// maxChatBody caps chat/completion ingress bodies. It is deliberately
+	// separate from maxFrame: maxFrame also bounds IPC frames, the stdin
+	// bootstrap line and the Gemini bridge, all of which must stay small.
+	//
+	// PATCHED-BY-OPS (2026-12-15): upstream rejected anything over 2 MiB with
+	// 413 before the request reached the provider, which made every long
+	// CodeArts session fail (clients resend the whole conversation each turn,
+	// and long sessions reach ~10 MB). 32 MiB matches the media route limit and
+	// leaves room for deep_trim.go to shrink the payload without rejecting the
+	// client outright.
+	maxChatBody = 32 << 20
 )
 
 type bootstrap struct {

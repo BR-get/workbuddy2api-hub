@@ -217,19 +217,41 @@ def runtime_files(accounts):
                     yield file
 
 
-def _legacy_records(path, stamp):
+def _parse_legacy_line(raw):
+    """Parse a legacy JSONL line, stripping leading NULs and skipping corrupt entries."""
+    clean = raw.lstrip(b"\x00")
+    if not clean.strip():
+        return None
+    try:
+        row = json.loads(clean)
+    except ValueError:
+        return None
+    if not isinstance(row, dict):
+        return None
+    return row, clean
+
+
+def _legacy_records(path, stamp, stats=None):
     """Read the same physical records in the same order for preview and import."""
     import wb_usage_io as journal
     if stamp[2]:
         with gzip.open(journal.pruned_path(path), "rb") as archived:
             for raw in archived:
-                if raw.strip():
-                    yield True, json.loads(raw), raw
+                parsed = _parse_legacy_line(raw)
+                if parsed is None and stats is not None and raw.strip():
+                    stats["skipped"] += 1
+                if parsed is not None:
+                    row, clean = parsed
+                    yield True, row, clean
     if stamp[0][0]:
         with journal.open_log(path) as src:
             for raw in src:
-                if raw.strip():
-                    yield False, json.loads(raw), raw if raw.endswith(b"\n") else raw + b"\n"
+                parsed = _parse_legacy_line(raw)
+                if parsed is None and stats is not None and raw.strip():
+                    stats["skipped"] += 1
+                if parsed is not None:
+                    row, clean = parsed
+                    yield False, row, clean if clean.endswith(b"\n") else clean + b"\n"
 
 
 def _upgrade_sqlite(file):
@@ -315,7 +337,8 @@ def convert(directory, progress=None, accounts=None, row_progress=None, expected
             cx.execute("BEGIN IMMEDIATE")
             next_percent = 10
             processed = 0
-            for archived, row, raw in _legacy_records(path, stamp):
+            stats = {"skipped": 0}
+            for archived, row, raw in _legacy_records(path, stamp, stats):
                 _insert(cx, state, row, raw, archived)
                 processed += 1
                 if row_progress is not None and processed % _PROGRESS_BATCH == 0:
@@ -335,7 +358,7 @@ def convert(directory, progress=None, accounts=None, row_progress=None, expected
                                         iter(lambda: src.read(1024*1024), b"")))
             if stamp[0][0] or stamp[2]:
                 state["conversion"] = dict(id=secrets.token_hex(12), phase="complete",
-                                           requests=state["requests"], skipped=0)
+                                           requests=state["requests"], skipped=stats["skipped"])
             _save(cx, state)
             cx.commit()
             if progress:
@@ -352,6 +375,8 @@ def convert(directory, progress=None, accounts=None, row_progress=None, expected
         os.chmod(staging, 0o600)
         os.replace(staging, target)
         if progress:
+            if stats["skipped"]:
+                progress("SQLite skipped %d malformed records" % stats["skipped"])
             progress("SQLite conversion complete: %d rows" % state["rows"])
     return state
 

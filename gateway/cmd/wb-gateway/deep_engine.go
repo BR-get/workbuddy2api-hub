@@ -41,6 +41,7 @@ type deepPolicy struct {
 	Default       string                       `json:"default_realm"`
 	Aliases       map[string]string            `json:"aliases"`
 	Prompt        string                       `json:"prompt"`
+	MaxPayloadMB  int                          `json:"max_payload_mb,omitempty"`
 	ReplacePrompt bool                         `json:"replace_prompt"`
 	Features      map[string]bool              `json:"features"`
 	Settings      string                       `json:"settings"`
@@ -49,6 +50,7 @@ type deepPolicy struct {
 	Deny          []string                     `json:"deny"`
 	Since         int64                        `json:"since"`
 	Headers       map[string]map[string]string `json:"media_headers"`
+	Upstream      deepUpstreamTimeouts         `json:"upstream,omitempty"`
 }
 type deepEngine struct {
 	renewMu      sync.Mutex
@@ -327,7 +329,14 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		reject(415, "unsupported encoding")
 		return
 	}
-	limit := int64(maxFrame)
+	// PATCHED-BY-OPS (2026-12-15): chat used to share maxFrame (2 MiB), which
+	// rejected every long CodeArts conversation before the provider saw it.
+	// Chat now gets its own larger cap; the payload is still shrunk to the
+	// provider's real tolerance by trimProviderPayload before it is sent.
+	limit := int64(maxChatBody)
+	if p.MaxPayloadMB > 0 && p.MaxPayloadMB <= 256 {
+		limit = int64(p.MaxPayloadMB) << 20
+	}
 	if !chat {
 		limit = 32 << 20
 	}
@@ -349,6 +358,17 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		if err != nil {
 			reject(400, "invalid or expired previous_response_id")
 			return
+		}
+	}
+	// PATCHED-BY-OPS (2026-12-15): trim the conversation at the ingress,
+	// before the account is selected, so the rule covers every exit
+	// (cn/intl via deepProtocol AND codearts/raccoon via deepProvider) instead
+	// of only the provider branch. The provider-level call inside deepProvider
+	// stays as a second line of defence: providerMessages re-shapes the body
+	// and can grow it again.
+	if chat && len(raw) > maxProviderBytes && os.Getenv("WB_GO_AUTO_TRIM") == "1" {
+		if trimmed, dropped := trimChatBody(body); trimmed {
+			logTrim(routeName, chatString(body["model"]), dropped)
 		}
 	}
 	requested := strings.TrimSpace(chatString(body["model"]))
@@ -451,6 +471,13 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		if realm == "" {
 			realm = r.URL.Query().Get("realm")
 		}
+		// PATCHED-BY-OPS (2026-12-15): only auto-route when the client said
+		// nothing explicit. An X-Realm header / ?realm= value is an operator
+		// instruction and must never be overridden; the key-bound realm is
+		// applied later in dispatch and wins over everything.
+		if realm == "" && chat && os.Getenv("WB_GO_AUTO_ROUTE") == "1" {
+			realm = autoRouteRealm(model, p.Accounts, p.RouteModels, "")
+		}
 		if realm == "" {
 			realm = p.Default
 		}
@@ -508,6 +535,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	var usage map[string]any
 	var final []byte
 	var contentType string
+	var errKind string
 	var first time.Duration
 	outcome := "completed"
 	streaming, _ := body["stream"].(bool)
@@ -556,6 +584,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			plan.Upstream.URL = a.URL
 			plan.Upstream.Proxy = a.Proxy
 			plan.Upstream.AccountUID = a.UID
+			plan.Upstream.HeaderMS = p.Upstream.headerMS()
+			plan.Upstream.IdleMS = p.Upstream.idleMS(model, plan.Effort)
+			plan.Upstream.BodyMS = p.Upstream.bodyMS(model, plan.Effort)
 			if err = prepareDeepWire(&plan, a.Headers, p.Profiles[a.UID], wireModel); err != nil {
 				status = 500
 				reject(status, "request encoding failed")
@@ -635,6 +666,11 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			if provider {
 				usage, status, err = g.deepProvider(&written, r, a, routeName, body, model)
 				blocked = errors.Is(err, errContentBlocked)
+				var window contextWindowError
+				if errors.As(err, &window) {
+					localMediaMessage = window.Error()
+					attempted = false
+				}
 			} else {
 				usage, status, err = g.deepMedia(&written, r, a, model)
 				var failure *mediaFailure
@@ -682,9 +718,11 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			lease = nil
 			continue
 		}
+		errKind = out.kind
 		outcome = "failed"
 		upstreamBadRequest = out.kind == "http_error" && status == 400
-		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" {
+		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" &&
+			out.kind != "header_timeout" && out.kind != "transport_error" {
 			if len(usage) == 0 {
 				outcome = "unresolved"
 			} else {
@@ -730,6 +768,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		failureMessage = errContentBlocked.Error()
 		row["message"] = failureMessage
 		row["error_code"] = "81011"
+	} else if outcome == "failed" && (errKind == "header_timeout" || errKind == "transport_error") {
+		failureMessage = "upstream " + strings.ReplaceAll(errKind, "_", " ")
+		row["message"] = errKind
 	}
 	if err = d.store.Commit(rid, row); err != nil {
 		if written.status == 0 || streaming {

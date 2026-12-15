@@ -352,3 +352,51 @@ func TestCodeArtsModeration(t *testing.T) {
 		t.Fatal("classified another provider as CodeArts")
 	}
 }
+
+func TestDeepProviderErrorFinishReason(t *testing.T) {
+	t.Run("sse_midstream_abort_trailing_usage", func(t *testing.T) {
+		g, a := providerFixture(t, "raccoon", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"+
+				"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"abort\"}]}\n\n"+
+				"data: {\"choices\":[],\"usage\":{\"total_tokens\":7}}\n\n"+
+				"data: [DONE]\n\n")
+		})
+		body := providerInput(t, providerChatFixture)
+		body["stream"] = true
+		w := httptest.NewRecorder()
+		usage, _, err := g.deepProvider(w, httptest.NewRequest("POST", "/", nil), a, "chat", body, "sn-model")
+		if err == nil || usage["total_tokens"] != float64(7) {
+			t.Fatalf("expected error with drained usage=7: err=%v usage=%v", err, usage)
+		}
+		if strings.Contains(w.Body.String(), "[DONE]") || strings.Contains(w.Body.String(), `"finish_reason":"abort"`) || !strings.Contains(w.Body.String(), "partial") {
+			t.Fatalf("unexpected response body: %s", w.Body.String())
+		}
+	})
+
+	t.Run("sse_zero_output_aborted", func(t *testing.T) {
+		g, a := providerFixture(t, "raccoon", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"aborted\"}]}\n\ndata: [DONE]\n\n")
+		})
+		body := providerInput(t, providerChatFixture)
+		body["stream"] = true
+		w := httptest.NewRecorder()
+		_, status, err := g.deepProvider(w, httptest.NewRequest("POST", "/", nil), a, "chat", body, "sn-model")
+		if !errors.Is(err, errProviderReply) || status != 502 || w.Body.Len() != 0 {
+			t.Fatalf("expected 502 errProviderReply with empty body: status=%d err=%v body=%s", status, err, w.Body.String())
+		}
+	})
+
+	t.Run("json_abort_with_usage", func(t *testing.T) {
+		g, a := providerFixture(t, "raccoon", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"partial"},"finish_reason":"abort"}],"usage":{"total_tokens":7}}`)
+		})
+		w := httptest.NewRecorder()
+		usage, status, err := g.deepProvider(w, httptest.NewRequest("POST", "/", nil), a, "chat", providerInput(t, providerChatFixture), "sn-model")
+		if err == nil || status != 502 || usage["total_tokens"] != float64(7) || w.Body.Len() != 0 {
+			t.Fatalf("expected 502 error with usage=7 and empty body: status=%d err=%v usage=%v body=%s", status, err, usage, w.Body.String())
+		}
+	})
+}

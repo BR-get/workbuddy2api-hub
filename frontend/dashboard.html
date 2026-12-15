@@ -19766,6 +19766,8 @@ function authHeaders(base){
   const key = usableKey(API_KEY);
   if(key) h['Authorization'] = 'Bearer ' + key;
   if(PANEL_TOKEN) h['X-Panel-Token'] = PANEL_TOKEN;
+  // Route local panel catalog GETs to the worker. It still checks the actual peer.
+  else if(typeof PANEL_STATUS !== 'undefined' && PANEL_STATUS && PANEL_STATUS.authenticated) h['X-Panel-Token'] = 'local-panel';
   return h;
 }
 

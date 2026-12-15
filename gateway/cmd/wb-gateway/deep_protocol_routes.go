@@ -6,9 +6,6 @@ import (
 )
 
 func protocolResponses(body, out protocolObject) ([]protocolObject, error) {
-	if _, ok := body["store"].(bool); body["store"] != nil && !ok {
-		return nil, errProtocolField
-	}
 	if trunc := body["truncation"]; trunc != nil && trunc != "disabled" {
 		return nil, errProtocolField
 	}
