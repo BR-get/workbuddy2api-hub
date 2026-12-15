@@ -81,6 +81,39 @@ func TestDeepProviderCodeArts(t *testing.T) {
 	}
 }
 
+func TestRaccoonToolHistoryAndStreamFailure(t *testing.T) {
+	body := providerInput(t, `{"stream":true,"messages":[
+		{"role":"user","content":"look up"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"call_1","content":"42"},
+		{"role":"user","content":"continue"}]}`)
+	for _, tail := range []string{"", "data: {\"error\":{\"message\":\"private-detail\"}}\n\n"} {
+		g, a := providerFixture(t, "raccoon", func(w http.ResponseWriter, r *http.Request) {
+			var in providerObject
+			if json.NewDecoder(r.Body).Decode(&in) != nil {
+				t.Error("invalid request")
+				return
+			}
+			msgs := chatList(in["messages"])
+			if len(msgs) != 4 {
+				t.Errorf("lost history: %v", msgs)
+				return
+			}
+			calls := chatList(chatMap(msgs[1])["tool_calls"])
+			if len(calls) != 1 || chatMap(calls[0])["id"] != "call_1" || chatMap(msgs[2])["tool_call_id"] != "call_1" || chatMap(msgs[2])["content"] != "42" {
+				t.Errorf("tool history: %v", msgs)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"+tail)
+		})
+		w := httptest.NewRecorder()
+		_, _, err := g.deepProvider(w, httptest.NewRequest("POST", "/", nil), a, "chat", body, "glm")
+		if err == nil || strings.Contains(w.Body.String(), "[DONE]") || strings.Contains(w.Body.String(), "private-detail") {
+			t.Fatalf("unexpected completion: %v %s", err, w.Body.String())
+		}
+	}
+}
+
 func TestDeepProviderRaccoonProtocols(t *testing.T) {
 	for _, tc := range []struct{ route, input, jsonMarker, terminal string }{
 		{"chat", providerChatFixture, `"content":"hello"`, "data: [DONE]"},

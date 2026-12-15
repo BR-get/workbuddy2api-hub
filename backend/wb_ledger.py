@@ -3,13 +3,13 @@ import gzip
 import hashlib
 import io
 import json
-import logging
 import math
 import os
 import secrets
 import shutil
 import stat as filemode
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -592,7 +592,17 @@ class Ledger:
         finally:
             self._hybrid_lock.release()
             if alert:
-                logging.getLogger(__name__).error("Hybrid ledger admission failed (%s)", alert)
+                # Older OpenWrt installations may lack the split stdlib package.
+                # Reporting a failure must never hide the SQLite exception.
+                try:
+                    import logging
+                except ImportError:
+                    try:
+                        print("Hybrid ledger admission failed (%s)" % alert, file=sys.stderr)
+                    except (OSError, ValueError):
+                        pass
+                else:
+                    logging.getLogger(__name__).error("Hybrid ledger admission failed (%s)", alert)
 
     def hybrid_begin(self, request_id, epoch):
         with self._hybrid_write(admission=True) as cx:
@@ -753,8 +763,16 @@ class Ledger:
                 conditions.append("at<?")
                 params.append(cutoff)
             if keep_rows:
-                conditions.append("id < (SELECT id FROM events WHERE id>0 ORDER BY id DESC LIMIT 1 OFFSET ?)")
-                params.append(keep_rows-1)
+                # Apply the row cap to survivors. An absent cutoff must not
+                # turn NOT (expired OR NULL) into NULL for every fresh row.
+                query = "SELECT id FROM events WHERE id>0"
+                if keep_days:
+                    query += " AND at>=?"
+                boundary = cx.execute(query + " ORDER BY id DESC LIMIT 1 OFFSET ?",
+                                      (*params, keep_rows-1)).fetchone()
+                if boundary:
+                    conditions.append("id<?")
+                    params.append(boundary[0])
             where = " OR ".join(conditions) or "0"
             for raw, in cx.execute("SELECT raw FROM events WHERE id<0 ORDER BY id"):
                 aggregator.add(json.loads(raw))
@@ -763,6 +781,7 @@ class Ledger:
                 aggregator.add(json.loads(raw))
                 dropped += 1
             if dropped:
+                original = state
                 cx.execute("CREATE TEMP TABLE kept AS SELECT id,raw FROM events WHERE id>0 AND NOT ("+where+")", params)
                 cx.execute("DELETE FROM events")
                 cx.execute("DELETE FROM account_totals")
@@ -771,6 +790,12 @@ class Ledger:
                     _insert(cx, state, row, json.dumps(row).encode(), True)
                 for raw, in cx.execute("SELECT raw FROM kept ORDER BY id"):
                     _insert(cx, state, json.loads(raw), raw)
+                if (state["rows"] + dropped != original["rows"]
+                        or state["requests"] != original["requests"]
+                        or state["tokens"] != original["tokens"]
+                        or not math.isclose(state["credit"], original["credit"],
+                                            rel_tol=1e-12, abs_tol=1e-7)):
+                    raise ValueError("prune reconciliation failed")
                 _save(cx, state)
                 _verify(cx)
         after = self.disk()["total_bytes"]

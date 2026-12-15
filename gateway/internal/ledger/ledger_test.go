@@ -447,7 +447,10 @@ func TestLegacyArchiveAndSettledCoexistence(t *testing.T) {
 	}
 	tokens, credit, err := s.Quota("k1", 0)
 	must(t, err)
-	if tokens != 21 || credit != 0.0123456789 {
+	if err := s.BeginReserved("over-budget", "k1", 0, 0, 0.26, 1, 0.01); !errors.Is(err, ErrQuota) {
+		t.Fatalf("archived spend missing from reservation: %v", err)
+	}
+	if tokens != 21 || credit != 0.25+0.0123456789 {
 		t.Fatal(tokens, credit)
 	}
 	must(t, s.Close())

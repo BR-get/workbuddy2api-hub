@@ -483,6 +483,10 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	written.ResponseWriter = w
 	status := 503
 	blocked := false
+	// Local admission failures must not change the shared account health.
+	attempted := false
+	upstreamBadRequest := false
+	var localMediaMessage string
 	started := false
 	terminal := false
 	d.active.Add(1)
@@ -493,7 +497,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			d.store.Unresolved(rid)
 		}
 		if lease != nil && lease != last {
-			if blocked {
+			if blocked || !attempted {
 				lease.Release(0) // neutral: release slots without changing account health
 			} else {
 				lease.Release(status)
@@ -540,7 +544,12 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			plan, err = deepProtocol(routeName, body, wireModel, p.Prompt)
 			if err != nil {
 				status = 400
-				reject(400, "unsupported request")
+				switch err {
+				case errProtocolField, errProtocolInput, errProtocolTool, errProtocolContent:
+					reject(400, "gateway validation: "+err.Error())
+				default:
+					reject(400, "unsupported request")
+				}
 				return
 			}
 			plan.EchoModel = requested
@@ -616,6 +625,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			started = true
 			g.hit("native", bucket)
 		}
+		attempted = true
 		if provider || !chat {
 			if !chat && routeName != "embeddings" {
 				if h := p.Headers[a.UID]; len(h) > 0 && (routeName == "image" || routeName == "video") {
@@ -627,6 +637,11 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 				blocked = errors.Is(err, errContentBlocked)
 			} else {
 				usage, status, err = g.deepMedia(&written, r, a, model)
+				var failure *mediaFailure
+				if errors.As(err, &failure) && failure.local {
+					localMediaMessage = "gateway media: " + failure.message
+					attempted = false
+				}
 			}
 			if err != nil || status >= 400 {
 				outcome = "failed"
@@ -653,6 +668,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			}
 			return sw.FlushError()
 		})
+		attempted = out.kind != "invalid_plan"
 		usage, status, final, contentType = out.Usage, out.status, out.Final, out.ContentType
 		if out.kind == "" {
 			break
@@ -661,11 +677,13 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			input.Exclude = append(input.Exclude, a.UID)
 			last = lease
 			lease.Release(status)
+			attempted = false
 			d.persistCooldown()
 			lease = nil
 			continue
 		}
 		outcome = "failed"
+		upstreamBadRequest = out.kind == "http_error" && status == 400
 		if out.kind != "http_error" && out.kind != "invalid_plan" && out.kind != "dial_error" {
 			if len(usage) == 0 {
 				outcome = "unresolved"
@@ -700,6 +718,14 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	}
 	row := deepRow(rid, lease, model, requested, kind, outcome, status, usage, start, first, streaming, len(input.Exclude) > 0)
 	failureMessage := "upstream request failed"
+	if localMediaMessage != "" && outcome == "failed" {
+		failureMessage = localMediaMessage
+		row["message"] = failureMessage
+	}
+	if upstreamBadRequest && outcome == "failed" {
+		failureMessage = "upstream rejected request (HTTP 400)"
+		row["message"] = failureMessage
+	}
 	if blocked && outcome == "failed" {
 		failureMessage = errContentBlocked.Error()
 		row["message"] = failureMessage
@@ -741,15 +767,24 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 func removeSystem(body map[string]any) {
 	delete(body, "instructions")
 	delete(body, "system")
-	if list, ok := body["messages"].([]any); ok {
+	// Responses embeds system/developer messages in input alongside tool
+	// results and reasoning items. Keep non-message items and scalar input.
+	for _, field := range []string{"messages", "input"} {
+		list, ok := body[field].([]any)
+		if !ok {
+			continue
+		}
 		out := make([]any, 0, len(list))
 		for _, v := range list {
-			role := chatString(chatMap(v)["role"])
-			if role != "system" && role != "developer" {
+			item := chatMap(v)
+			role := chatString(item["role"])
+			typ := chatString(item["type"])
+			message := field == "messages" || typ == "" || typ == "message" || typ == "user"
+			if !message || (role != "system" && role != "developer") {
 				out = append(out, v)
 			}
 		}
-		body["messages"] = out
+		body[field] = out
 	}
 }
 

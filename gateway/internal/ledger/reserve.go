@@ -53,7 +53,7 @@ func (b budget) check(tx *sql.Tx, epoch string, want reservation) error {
 		}
 	}
 	if b.credit > 0 {
-		if err := tx.QueryRow("SELECT total(credit) FROM events WHERE key=? AND at>=0 AND id>0", want.Key).Scan(&spent); err != nil {
+		if err := tx.QueryRow("SELECT total(credit) FROM events WHERE key=? AND at>=0", want.Key).Scan(&spent); err != nil {
 			return err
 		}
 	}

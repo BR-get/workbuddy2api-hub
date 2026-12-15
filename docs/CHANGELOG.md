@@ -1,3 +1,12 @@
+## v2.7.2
+
+- Go Chat 接口兼容 DSH 所用 pi-ai 1.10.0 发送的 `store: false`。Chat 和 Responses 支持 `prompt_cache_retention` 缓存提示，修复这些参数导致的本地 400（感谢 [#121](https://github.com/niyouqianma/workbuddy2api-hub/pull/121) 的反馈）。
+- 修复 SQLite 同时限制保留天数和条数时可能误删近期明细的问题。清理提交前核对明细条数、请求数、Token 与积分，差异会触发回滚。已在旧版本中丢失的记录需要从备份恢复。
+- Go 的 API Key 准入和预扣、Python 的累计积分统计均计入归档消费。升级后部分 Key 的剩余额度可能降低，请核对用量。
+- 本地额度不足、媒体预算限制不再导致共享上游账号误冷却。区分 Go 请求校验和上游 HTTP 400，修复 Responses 输入消息未应用自定义系统提示词的问题。
+- 修复离线转换成功后仍显示旧升级向导的问题。补齐 OpenWrt 的 python3-logging 依赖，并兼容缺少该模块的旧安装。
+- 升级前请停服备份。如遇客户端兼容问题，可先切换到 Python 内核，详见 [README 回退指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.2/README.md#go-内核无法使用时如何回退)。
+
 ## v2.7.1
 
 - 新增 Windows x64 整理版。解压后双击 `WorkBuddy2API.exe`，数据在 `data/`，运行组件在 `internal/`。从旧版迁移前请停服备份，按[迁移指南](https://github.com/niyouqianma/workbuddy2api-hub/blob/v2.7.1/release/windows_clean.md)将数据复制到新目录。

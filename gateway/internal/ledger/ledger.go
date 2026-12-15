@@ -399,13 +399,13 @@ func (s *Store) Unresolved(id string) error {
 
 // Quota returns token and credit totals since an inclusive Unix second.
 // Daily tokens exclude client aborts. For the cumulative key credit limit,
-// pass since=0: wb_keyquota reads only positive-ID logical journal rows.
+// pass since=0 and include compacted history as well as live events.
 func (s *Store) Quota(keyID string, since int64) (tokens int64, credit float64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.transaction(readTx, func(tx *sql.Tx) error {
 		return tx.QueryRow(`SELECT coalesce(sum(CASE WHEN outcome!='client_aborted' THEN total_tokens ELSE 0 END),0),
-    total(CASE WHEN id>0 THEN credit ELSE 0 END) FROM events WHERE key=? AND at>=?`, keyID, since).Scan(&tokens, &credit)
+    total(credit) FROM events WHERE key=? AND at>=?`, keyID, since).Scan(&tokens, &credit)
 	})
 	if err != nil {
 		return 0, 0, err

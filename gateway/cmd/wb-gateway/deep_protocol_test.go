@@ -8,6 +8,54 @@ import (
 	"testing"
 )
 
+func TestPromptCacheRetentionHint(t *testing.T) {
+	for route, raw := range map[string]string{
+		"chat":      `{"messages":[{"role":"user","content":"hi"}],"store":false,"prompt_cache_retention":"24h"}`,
+		"responses": `{"input":"hi","prompt_cache_retention":"in-memory"}`,
+	} {
+		_, out := protocolTestPlan(t, route, raw, "mock")
+		if _, ok := out["prompt_cache_retention"]; ok {
+			t.Fatal("cache hint reached upstream")
+		}
+		body := protocolTestBody(t, raw)
+		body["prompt_cache_retention"] = 24
+		if _, err := deepProtocol(route, body, "mock", ""); err == nil {
+			t.Fatal("accepted numeric hint")
+		}
+	}
+}
+
+func TestChatStoreOptOut(t *testing.T) {
+	_, out := protocolTestPlan(t, "chat", `{"messages":[{"role":"user","content":"hi"}],"store":false}`, "mock")
+	if _, forwarded := out["store"]; forwarded {
+		t.Fatal("store must not be forwarded")
+	}
+}
+
+func TestCustomPromptAcrossRoutes(t *testing.T) {
+	for _, tc := range []struct{ route, raw string }{
+		{"chat", `{"messages":[{"role":"system","content":"old"},{"role":"user","content":"hello"}]}`},
+		{"messages", `{"system":"old","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`},
+		{"responses", `{"instructions":"old","input":"hello"}`},
+		{"responses", `{"instructions":"old","input":[{"role":"developer","content":"old"},{"type":"message","role":"system","content":"old"},{"role":"user","content":"hello"}]}`},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			body := protocolTestBody(t, tc.raw)
+			removeSystem(body)
+			plan, err := deepProtocol(tc.route, body, "model", "custom")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire := protocolTestBody(t, string(plan.Upstream.Body))
+			got := chatList(wire["messages"])
+			if len(got) != 2 || chatMap(got[0])["role"] != "system" || chatMap(got[0])["content"] != "custom" ||
+				chatMap(got[1])["role"] != "user" || chatMap(got[1])["content"] != "hello" {
+				t.Fatalf("unexpected messages: %v", got)
+			}
+		})
+	}
+}
+
 func protocolTestBody(t *testing.T, raw string) protocolObject {
 	t.Helper()
 	var m protocolObject
@@ -161,6 +209,8 @@ func TestDeepProtocolReject(t *testing.T) {
 		{"chat", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,!!!"}}]}]}`},
 		{"other", `{}`}, {"chat", `{"messages":[]}`}, {"chat", `{"messages":[{"role":"user","content":"sensitive"}],"upstream":"http://invalid"}`},
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"n":2}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"store":true}`},
+		{"chat", `{"messages":[{"role":"user","content":"x"}],"store":"false"}`},
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"stream":"false"}`},
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"max_tokens":-2}`},
 		{"chat", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"file:///x"}}]}]}`},
