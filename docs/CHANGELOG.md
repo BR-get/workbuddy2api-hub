@@ -1,3 +1,7 @@
+## Unreleased
+
+- Go 原生网关对齐 Python 的 11-128 渠道指纹清洗，覆盖 DSH、Claude Code、Codex CLI、TraeCode、OhMyOpenCode 提示词、计费归因头与工具描述，并支持 `WB_PRESERVE_REQUEST_CONTRACT` 与 `WB_SANITIZE_LOOSE_BILLING`。
+
 ## v2.7.2
 
 - Go Chat 接口兼容 DSH 所用 pi-ai 1.10.0 发送的 `store: false`。Chat 和 Responses 支持 `prompt_cache_retention` 缓存提示，修复这些参数导致的本地 400（感谢 [#121](https://github.com/niyouqianma/workbuddy2api-hub/pull/121) 的反馈）。

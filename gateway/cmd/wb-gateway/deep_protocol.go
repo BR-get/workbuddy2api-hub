@@ -115,6 +115,7 @@ func deepProtocol(route string, body map[string]any, model string, systemPrompt 
 	if err != nil {
 		return zero, err
 	}
+	messages = sanitizeProtocolMessages(messages)
 	if len(messages) == 0 {
 		return zero, errProtocolInput
 	}
