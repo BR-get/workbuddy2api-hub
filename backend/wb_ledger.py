@@ -234,24 +234,32 @@ def _parse_legacy_line(raw):
 def _legacy_records(path, stamp, stats=None):
     """Read the same physical records in the same order for preview and import."""
     import wb_usage_io as journal
+    def read_records(src, archived):
+        valid = skipped = 0
+        for raw in src:
+            parsed = _parse_legacy_line(raw)
+            if parsed is None:
+                if raw.strip():
+                    # An incomplete tail may still be in flight. Do not publish
+                    # a snapshot that drops the last write or an entire source.
+                    if not raw.endswith(b"\n"):
+                        raise ValueError("incomplete legacy ledger tail")
+                    skipped += 1
+                continue
+            valid += 1
+            row, clean = parsed
+            yield archived, row, clean if clean.endswith(b"\n") else clean + b"\n"
+        if skipped and not valid:
+            raise ValueError("legacy ledger contains no valid records")
+        if stats is not None:
+            stats["skipped"] += skipped
+
     if stamp[2]:
         with gzip.open(journal.pruned_path(path), "rb") as archived:
-            for raw in archived:
-                parsed = _parse_legacy_line(raw)
-                if parsed is None and stats is not None and raw.strip():
-                    stats["skipped"] += 1
-                if parsed is not None:
-                    row, clean = parsed
-                    yield True, row, clean
+            yield from read_records(archived, True)
     if stamp[0][0]:
         with journal.open_log(path) as src:
-            for raw in src:
-                parsed = _parse_legacy_line(raw)
-                if parsed is None and stats is not None and raw.strip():
-                    stats["skipped"] += 1
-                if parsed is not None:
-                    row, clean = parsed
-                    yield False, row, clean if clean.endswith(b"\n") else clean + b"\n"
+            yield from read_records(src, False)
 
 
 def _upgrade_sqlite(file):
