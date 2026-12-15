@@ -332,6 +332,35 @@ func splitLinesKeepEnds(s string) []string {
 	return lines
 }
 
+// billingPayloadGluedProse reports whether a billing payload that failed the
+// strict metadata parse is really valid cc_*/cch pairs with prose glued onto
+// the same line. Claude Code 2.1.345 sends the header as
+// "cc_version=…; cc_entrypoint=claude-desktop-3p;You are Claude Code, …" with
+// no newline before the next system text, so the strict metadata parse rejects
+// the whole line and the header survives. Only the leading pairs are header
+// metadata; the prose after them is real content and must be kept.
+func billingPayloadGluedProse(value string) bool {
+	parts := strings.Split(strings.TrimSpace(value), ";")
+	valid := 0
+	for _, part := range parts {
+		pair := strings.TrimSpace(part)
+		if pair == "" {
+			continue
+		}
+		key, item, ok := strings.Cut(pair, "=")
+		if !ok {
+			// First non-pair segment: glued prose, only after a metadata pair.
+			return valid > 0
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		if !billingKeyRe.MatchString(key) || (key != "cch" && !strings.HasPrefix(key, "cc_")) || strings.TrimSpace(item) == "" {
+			return false
+		}
+		valid++
+	}
+	return false
+}
+
 func sanitizeBillingMetadataPrefix(text string, loose bool) string {
 	if text == "" {
 		return text
@@ -341,6 +370,20 @@ func sanitizeBillingMetadataPrefix(text string, loose bool) string {
 	match := sanitizeBillingLineRe.FindStringSubmatch(first)
 	if match == nil || !billingPayloadIsMetadata(match[1]) {
 		if !loose {
+			// Strict still cleans a short billing header line whose payload is
+			// valid metadata pairs followed by glued prose: strip only the
+			// metadata prefix and keep the prose. Same 400-rune line bound as
+			// looksLikeBillingLine so long prompts are never mistaken for a
+			// header.
+			if match != nil && utf8.RuneCountInString(first) <= 400 && billingPayloadGluedProse(match[1]) {
+				if loc := sanitizeBillingPrefixRe.FindStringIndex(first); loc != nil && loc[1] < len(first) {
+					rest := strings.TrimLeft(first[loc[1]:], " \t")
+					if rest != "" {
+						eol := lines[0][len(first):]
+						return strings.TrimSpace(rest + eol + strings.Join(lines[1:], ""))
+					}
+				}
+			}
 			return text
 		}
 		if !looksLikeBillingLine(first) {

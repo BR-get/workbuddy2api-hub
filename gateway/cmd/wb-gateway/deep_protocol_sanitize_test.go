@@ -476,7 +476,7 @@ func TestSanitizeAnthropicBillingUnscopedAndScoped(t *testing.T) {
 		{"role": "system", "content": bare},
 		{"role": "system", "content": sameLine},
 	}, sanitizeOptions{})
-	for i, want := range []string{prose, fenced, bare, sameLine} {
+	for i, want := range []string{prose, fenced, bare, "Keep this instruction."} {
 		if got := chatString(strictMsgs[i]["content"]); got != want {
 			t.Errorf("strict[%d]: got %q, want %q", i, got, want)
 		}
@@ -945,5 +945,43 @@ func TestDeepProtocolSanitizeMessages(t *testing.T) {
 	msgsOnly := chatList(outOnly["messages"])
 	if len(msgsOnly) != 2 || chatString(chatMap(msgsOnly[0])["content"]) != "fixture" {
 		t.Errorf("billing-only system should be dropped and fallback to systemPrompt: %v", msgsOnly)
+	}
+}
+
+// Claude Code 2.1.345 sends the billing header with no newline before the next
+// system text ("…cc_entrypoint=claude-desktop-3p;You are Claude Code, …"), so
+// strict metadata parsing rejects the line and the header survives to 400 /
+// 11128. Strict mode now strips the metadata prefix and keeps the prose.
+func TestSanitizeBillingHeaderGluedProse(t *testing.T) {
+	body := "You are an agent working with the user toward their goals, using your own judgment along the way."
+	gluedIntro := "x-anthropic-billing-header: cc_version=2.1.345.647; cc_entrypoint=claude-desktop-3p;You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK."
+	const gluedProse = "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK."
+	if got := sanitizeBillingMetadataPrefix(gluedIntro+"\n"+body, false); got != gluedProse+"\n"+body {
+		t.Errorf("strict glued prefix strip mismatch: %q", got)
+	}
+	msgs := sanitizeProtocolMessagesWith([]protocolObject{
+		{"role": "system", "content": gluedIntro + "\n" + body},
+		{"role": "user", "content": "hi"},
+	}, sanitizeOptions{})
+	sys := chatString(msgs[0]["content"])
+	if strings.Contains(strings.ToLower(sys), "x-anthropic-billing") || strings.Contains(strings.ToLower(sys), "you are claude code") {
+		t.Errorf("glued fingerprint survived: %q", sys)
+	}
+	if !strings.HasPrefix(sys, testNeutralAssistant) || !strings.Contains(sys, body) {
+		t.Errorf("glued prose lost: %q", sys)
+	}
+	// Unrecognised key=value payloads, leading prose and overlong lines stay
+	// strict: only a short metadata prefix followed by non-pair prose is stripped.
+	for _, keep := range []string{
+		"x-anthropic-billing-header: cc_version=2.0.1; cch=abc; quota_hint=A\n" + body,
+		"x-anthropic-billing-header: v2 wei; cch=nope\n" + body,
+		"x-anthropic-billing-header: " + strings.Repeat("cc_k=val; ", 50) + "trailing prose\n" + body,
+	} {
+		if got := sanitizeBillingMetadataPrefix(keep, false); got != keep {
+			t.Errorf("strict overreached on %q -> %q", keep[:48], got[:48])
+		}
+	}
+	if got := sanitizeBillingMetadataPrefix(gluedIntro+"\n"+body, true); got != body {
+		t.Errorf("loose glued line mismatch: %q", got)
 	}
 }
