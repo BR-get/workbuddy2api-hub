@@ -3399,6 +3399,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '出站 TLS 状态': 'Outbound TLS status',
     '语音合成 TTS': 'Text-to-speech (TTS)',
     '语音转写 ASR': 'Speech-to-text (ASR)',
+    '语音合成流式输出': 'Streaming TTS output',
     '语音合成 ': 'TTS ',
     '语音转写 ': 'ASR ',
     '默认 auto：优先使用随包 Go/uTLS 桥，不可用时自动回退 Python/OpenSSL。这里只显示脱敏状态；桥认证密钥、代理凭据和账号 token 不会返回浏览器。': 'Default auto: prefer the bundled Go/uTLS bridge and fall back to Python/OpenSSL when it is unavailable. Only redacted status is shown here; the bridge secret, proxy credentials and account tokens are never sent to the browser.',
@@ -3472,6 +3473,11 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '小浣熊连接正常（': 'Raccoon connection OK (',
     '小浣熊连接失败: ': 'Raccoon connection failed: ',
     '（小浣熊）': '(Raccoon)',
+    '（全部出口）': '(All exits)',
+    '✓ 全部出口合并模型目录': '✓ Merged catalog across all exits',
+    '合并自当前已启用出口的模型目录：国际版 / 国内版 / 华为云（CodeArts）/ 小浣熊（Raccoon），按模型 ID 去重。':
+      'Merged catalog from enabled exits (Global / China / CodeArts / Raccoon), deduplicated by model ID.',
+    '个模型 · 调用时按模型名自动分流到对应出口': 'models · Requests route automatically by model name',
     '保存失败: ': 'Save failed: ',
     '操作失败: ': 'Action failed: ',
     '签到失败: ': 'Check-in failed: ',
@@ -4841,6 +4847,9 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "全局并发已满时，请求最多等待设定的秒数。设为 0 则不排队。": "全域並行已滿時，請求最多等待設定的秒數。設為 0 則不排隊。",
     "保存调度设置": "儲存排程設定",
     "由环境决定": "由環境決定",
+    "（全部出口）": "（全部出口）",
+    "✓ 全部出口合并模型目录": "✓ 全部出口合併模型目錄",
+    "个模型 · 调用时按模型名自动分流到对应出口": "個模型 · 呼叫時按模型名自動分流到對應出口",
     "随可用账号数调整": "隨可用帳號數調整",
     "请输入 1 至 4096 的整数。": "請輸入 1 至 4096 的整數。",
     "可填 0 至 3600 秒，支持小数。": "可填 0 至 3600 秒，支援小數。",
@@ -5186,6 +5195,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "暂无请求记录": "暫無請求記錄",
     "语音合成 TTS": "語音合成 TTS",
     "语音转写 ASR": "語音轉寫 ASR",
+    "语音合成流式输出": "語音合成流式輸出",
     "今日已更新，累计与历史计算中": "今日已更新，累計與歷史計算中",
     "正在后台计算用量": "正在背景計算用量",
     "积分换算": "積分換算",
@@ -10601,6 +10611,34 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
 #gatewayWizard button,#gwReview {min-height:40px;white-space:normal}
 #gatewayWizard [hidden],#gwReview[hidden] {display:none!important}
 @media(max-width:540px){#gatewayWizard footer{flex-direction:column-reverse}}
+#goCoreNoticeDialog {
+  box-sizing:border-box; width:min(548px,94vw); max-height:90dvh; overflow:auto;
+  padding:clamp(16px,4vw,26px); border:1px solid var(--line); border-radius:20px;
+  background:var(--panel); color:var(--fg); box-shadow:0 24px 90px #07153240;
+  line-height:1.6; overflow-wrap:anywhere; margin:auto;
+}
+#goCoreNoticeDialog::backdrop {background:#10182880;backdrop-filter:blur(4px)}
+#goCoreNoticeDialog .gcn-badge {
+  display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px;
+  font-size:12px; font-weight:600; background:rgba(217,119,6,.14); color:var(--warn);
+}
+#goCoreNoticeDialog h2 {margin:10px 0 8px;font-size:21px;line-height:1.35}
+#goCoreNoticeDialog p {margin:6px 0;color:var(--dim);font-size:14px}
+#goCoreNoticeDialog .gcn-card {
+  margin:14px 0; padding:12px 14px; border-radius:14px;
+  background:var(--panel2); border:1px solid var(--line); font-size:13px;
+}
+#goCoreNoticeDialog .gcn-card strong {display:block;color:var(--fg);margin-bottom:4px}
+#goCoreNoticeDialog .gcn-card span {color:var(--dim)}
+#goCoreNoticeDialog #gcnStatus {color:var(--accent);font-weight:500}
+#goCoreNoticeDialog #gcnError {color:var(--bad)}
+#goCoreNoticeDialog [hidden] {display:none!important}
+#goCoreNoticeDialog footer {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
+#goCoreNoticeDialog footer button {min-height:40px;white-space:normal}
+#goCoreNoticeDialog #gcnDismiss {background:transparent;color:var(--dim);box-shadow:none}
+#goCoreNoticeDialog #gcnMigrateGo {background:var(--panel2);color:var(--fg);border:1px solid var(--line);box-shadow:none}
+#goCoreNoticeDialog #gcnMigrateGo:hover,#goCoreNoticeDialog #gcnDismiss:hover {color:var(--accent);background:var(--panel2)}
+@media(max-width:540px){#goCoreNoticeDialog footer{flex-direction:column-reverse}}
 <!--wb-panel:kernel.css-->
 <!--wb-panel:selftest.css-->
 </style>
@@ -10820,6 +10858,22 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
     <button data-wiz="keep" type="button"></button>
     <button data-wiz="start" type="button" class="primary"></button>
     <button data-wiz="dismiss" type="button" class="primary"></button>
+  </footer>
+</dialog>
+<dialog id="goCoreNoticeDialog" data-no-i18n aria-labelledby="gcnTitle" aria-describedby="gcnDesc">
+  <span class="gcn-badge" id="gcnBadge"></span>
+  <h2 id="gcnTitle" tabindex="-1"></h2>
+  <p id="gcnDesc"></p>
+  <div class="gcn-card">
+    <strong id="gcnCurrent"></strong>
+    <span id="gcnDetail"></span>
+  </div>
+  <p id="gcnStatus" role="status" hidden></p>
+  <p id="gcnError" role="alert" hidden></p>
+  <footer>
+    <button type="button" id="gcnDismiss"></button>
+    <button type="button" id="gcnMigrateGo"></button>
+    <button type="button" id="gcnSwitchPython" class="primary"></button>
   </footer>
 </dialog>
 <dialog id="usageUpgrade" aria-labelledby="usageUpgradeTitle" aria-describedby="usageUpgradeDesc usageUpgradeBackup">
@@ -11310,6 +11364,7 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
       </div>
       <div class="next-page-intro-actions">
         <div class="next-realm-switch" id="nextGatewayRealmSwitch" role="group" aria-label="版本视图">
+          <button type="button" data-realm="all" onclick="switchViewRealm('all')" aria-pressed="false">全部</button>
           <button type="button" data-realm="intl" onclick="switchViewRealm('intl')" aria-pressed="false">国际版</button>
           <button type="button" data-realm="cn" onclick="switchViewRealm('cn')" aria-pressed="false">国内版</button>
           <button type="button" data-realm="codearts" id="nextGatewayRealmCodearts" onclick="switchViewRealm('codearts')" aria-pressed="false" hidden style="display:none">CodeArts</button>
@@ -11376,6 +11431,7 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
       <div class="tw-page-desc">管理账号池：添加/导入/导出、启用停用、凭证与积分刷新与代理出口绑定。</div>
     </div>
     <div class="next-realm-switch" id="nextAccountsRealmSwitch" role="group" aria-label="版本视图">
+      <button type="button" data-realm="all" onclick="switchViewRealm('all')" aria-pressed="false">全部</button>
       <button type="button" data-realm="intl" onclick="switchViewRealm('intl')" aria-pressed="false">国际版</button>
       <button type="button" data-realm="cn" onclick="switchViewRealm('cn')" aria-pressed="false">国内版</button>
       <button type="button" data-realm="codearts" id="nextAccountsRealmCodearts" onclick="switchViewRealm('codearts')" aria-pressed="false" hidden style="display:none">CodeArts</button>
@@ -11919,12 +11975,16 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
         <label class="tw-check-row tw-audio-check">
           <input id="setAsrEnabled" type="checkbox"> 语音转写 ASR
         </label>
+        <label class="tw-check-row tw-audio-check">
+          <input id="setTtsStreamEnabled" type="checkbox"> 语音合成流式输出
+        </label>
       </div>
       <div class="layout-action-group"><button onclick="saveMediaConfig(this)">保存</button></div>
       <div class="tw-help">
         每 Key 每日积分上限填 0 表示不限。视频时长会与模型目录里的上限取小值。
         生视频并发超过上限时新任务<b>先排队</b>（不提交上游、不扣积分），并行任务会尽量分到不同账号上。
         语音合成 <code>/v1/audio/speech</code> 与语音转写 <code>/v1/audio/transcriptions</code> 默认关闭；开启后使用文本号池账号，并计入当前账号的积分消耗。
+        流式输出只是「允许」：还要请求带 <code>stream_format: audio</code> 且 <code>response_format: pcm</code> 才会真正分块下发，其余请求照旧整段返回。
       </div>
     </section>
 
@@ -15061,6 +15121,7 @@ function updateUI(){
   const isCnView = (window.VIEW_REALM === "cn");
   const isCodeartsView = (window.VIEW_REALM === "codearts");
   const isRaccoonView = (window.VIEW_REALM === "raccoon");
+  const isAllView = (window.VIEW_REALM === "all");
   const isExternalView = isCodeartsView || isRaccoonView;
   const caEnabled = (window.REALM_OPTIONS || []).includes("codearts");
   const racEnabled = (window.REALM_OPTIONS || []).includes("raccoon");
@@ -15116,7 +15177,7 @@ function updateUI(){
     if(!switchEl || typeof switchEl.querySelectorAll !== "function") return;
     switchEl.querySelectorAll("[data-realm]").forEach(function(btn){
       const r = btn.getAttribute("data-realm");
-      const active = (r === "intl" && isIntlView) || (r === "cn" && isCnView) || (r === "codearts" && isCodeartsView) || (r === "raccoon" && isRaccoonView);
+      const active = (r === "all" && isAllView) || (r === "intl" && isIntlView) || (r === "cn" && isCnView) || (r === "codearts" && isCodeartsView) || (r === "raccoon" && isRaccoonView);
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
       if(r === "codearts"){
@@ -15133,8 +15194,9 @@ function updateUI(){
   // 区块标题上的出口标签：这几个区块的内容都按当前视图区域取（账号、禁用汇总、
   // 最近请求、模型清单），标出来免得把国际版的数字看成全局的。用 <em> 承载：
   // 侧栏导航由 h2 生成时会剥掉 <em>，所以标签不会串进导航项。
-  const sectionRealm = isIntlView ? "（国际版）"
-    : (isCnView ? "（国内版）" : (isCodeartsView ? "（CodeArts）" : "（小浣熊）"));
+  const sectionRealm = isAllView ? "（全部出口）"
+    : (isIntlView ? "（国际版）"
+    : (isCnView ? "（国内版）" : (isCodeartsView ? "（CodeArts）" : "（小浣熊）")));
   ["disabledRealmTag", "recentRealmTag", "modelsRealmTag"].forEach(function(id){
     const el = document.getElementById(id);
     if(el) el.textContent = sectionRealm;
@@ -15325,15 +15387,15 @@ function updateUI(){
     if(el) el.style.display = isExternalView ? "none" : "";
   });
   const caSection = document.getElementById("codeartsAccountsSection");
-  if(caSection) caSection.style.display = isCodeartsView ? "" : "none";
+  if(caSection) caSection.style.display = (isCodeartsView || isAllView) ? "" : "none";
   const caSummary = document.getElementById("codeartsSummary");
-  if(caSummary) caSummary.style.display = isCodeartsView ? "" : "none";
+  if(caSummary) caSummary.style.display = (isCodeartsView || isAllView) ? "" : "none";
   const racSection = document.getElementById("raccoonAccountsSection");
-  if(racSection) racSection.style.display = isRaccoonView ? "" : "none";
+  if(racSection) racSection.style.display = (isRaccoonView || isAllView) ? "" : "none";
   const racDisabled = document.getElementById("raccoonDisabledSection");
-  if(racDisabled) racDisabled.style.display = isRaccoonView ? "" : "none";
+  if(racDisabled) racDisabled.style.display = (isRaccoonView || isAllView) ? "" : "none";
   const racSummary = document.getElementById("raccoonSummary");
-  if(racSummary) racSummary.style.display = isRaccoonView ? "" : "none";
+  if(racSummary) racSummary.style.display = (isRaccoonView || isAllView) ? "" : "none";
   const wbCards = document.getElementById("cards");
   if(wbCards) wbCards.style.display = isExternalView ? "none" : "";
   const wbSched = document.getElementById("schedulerBar");
@@ -15358,7 +15420,8 @@ async function switchViewRealm(r){
   RECENT_PAGE = 1;
   window.updateUI();
   if(r === "all"){
-    await Promise.all([loadModels(), loadAnalytics(), refresh()]);
+    await Promise.all([loadModels(), loadAnalytics(), refresh(),
+                       loadCodeartsOverview(true), loadRaccoonOverview(true)]);
     return;
   }
   // 智能体页的模型目录跟着视图走（见 agentRequestRealm）：换了版本就把下拉框
@@ -17841,6 +17904,15 @@ function renderModelsSourceLine(meta){
   const isApi = (meta.source === 'remote' || meta.source === 'endpoint');
   const at = fmtCatalogStamp(meta.fetched_at);
   el.title = tip;
+  if(meta.source === 'all'){
+    el.style.cssText = CATALOG_BANNER_BASE
+      + 'background:var(--accent2-soft);border:1px solid rgba(94,140,79,.28);color:var(--accent2)';
+    el.title = '合并自当前已启用出口的模型目录：国际版 / 国内版 / 华为云（CodeArts）/ 小浣熊（Raccoon），按模型 ID 去重。';
+    el.innerHTML = '<b>✓ 全部出口合并模型目录</b>'
+      + '<span style="color:var(--dim)">当前共 ' + (Array.isArray(window.MODELS_DATA) ? window.MODELS_DATA.length : 0)
+      + ' 个模型 · 调用时按模型名自动分流到对应出口</span>';
+    return;
+  }
   if(meta.source === 'codearts'){
     el.style.cssText = CATALOG_BANNER_BASE
       + 'background:var(--accent2-soft);border:1px solid rgba(94,140,79,.28);color:var(--accent2)';
@@ -18186,11 +18258,15 @@ function renderAvailableModels(){
     //    isModelPicked() 一律返回 true——默认全部勾选，首屏不必等 GET 回来。
     const picked = isModelPicked(m.id);
     const expanded = expandedCatalogModels.has((window.VIEW_REALM || 'intl') + '/' + m.id);
+    const realmTagMap = {cn: '国内', codearts: 'CodeArts', raccoon: '小浣熊', intl: '国际'};
+    const realmBadge = (window.VIEW_REALM === 'all' && m.realm)
+      ? ' <span class="badge mini" style="font-size:10px;font-weight:600">' + esc(realmTagMap[m.realm] || m.realm) + '</span>'
+      : '';
     return '<tr class="catalog-model-row' + (expanded ? ' model-expanded' : '') + '">'
       + '<td style="text-align:left" class="mono model-id-cell" data-label="模型 ID" title="' + esc(m.id) + '">'
       + '<label><input type="checkbox" class="model-pick" data-model-id="' + esc(m.id) + '"'
       + (picked ? ' checked' : '')
-      + ' title="勾选后该模型才会写入 DSH 等客户端的一键配置"><b>' + esc(m.id) + '</b></label>'
+      + ' title="勾选后该模型才会写入 DSH 等客户端的一键配置"><b>' + esc(m.id) + '</b></label>' + realmBadge
       + '<button type="button" class="sec mini catalog-model-details" data-model="' + esc(m.id) + '"'
       + ' aria-expanded="' + expanded + '" aria-label="详情" data-label="详情" onclick="toggleCatalogModelDetails(this)"></button></td>'
       + nameCell
@@ -20781,6 +20857,7 @@ function ensureHoverTip(){
 // 两处不会各写一份、然后各自漂移。视图的真源是 window.VIEW_REALM。
 function accountsInView(){
   const view = window.VIEW_REALM || "intl";
+  if(view === "all") return (window.ACCOUNTS || []).slice();
   return (window.ACCOUNTS || []).filter(a => !a.realm || a.realm === view);
 }
 
@@ -24205,6 +24282,7 @@ function panelSessionLost(){
   // server-side, which is how a stale tab ends up filling the log.
   PANEL_READY = false;
   window.gatewayWizard?.reset();
+  window.goCoreNotice?.reset();
   PANEL_TIMERS.forEach(t => clearInterval(t));
   PANEL_TIMERS = [];
   if(typeof stopLogPolling === 'function') stopLogPolling();
@@ -24286,6 +24364,7 @@ async function panelLogout(){
   try { await postJSON('/panel/logout', {}); } catch(e) {}
   PANEL_READY = false;
   window.gatewayWizard?.reset();
+  window.goCoreNotice?.reset();
   PANEL_TIMERS.forEach(t => clearInterval(t));
   PANEL_TIMERS = [];
   panelClearToken();
@@ -25197,6 +25276,8 @@ function applyMediaSettings(media, settings){
   if(tts && all.tts_enabled != null) tts.checked = all.tts_enabled === true;
   const asr = document.getElementById('setAsrEnabled');
   if(asr && all.asr_enabled != null) asr.checked = all.asr_enabled === true;
+  const ttsStream = document.getElementById('setTtsStreamEnabled');
+  if(ttsStream) ttsStream.checked = all.tts_stream_enabled === true;
   const state = document.getElementById('setMediaState');
   if(state){
     state.textContent = '(始终开启)';
@@ -25218,7 +25299,8 @@ async function saveMediaConfig(btn){
       video_concurrency: num('setMediaVideoConcurrency', 3)
     },
     tts_enabled: !!(document.getElementById('setTtsEnabled') || {}).checked,
-    asr_enabled: !!(document.getElementById('setAsrEnabled') || {}).checked
+    asr_enabled: !!(document.getElementById('setAsrEnabled') || {}).checked,
+    tts_stream_enabled: !!(document.getElementById('setTtsStreamEnabled') || {}).checked
   };
   if(btn) btn.disabled = true;
   try{
@@ -25939,6 +26021,7 @@ async function loadSettings(showToast, opts){
     if(data.gateway_wizard !== true && opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){
       offerUsageUpgrade(data.usage_upgrade_bytes);
     }
+    if(PANEL_READY && data.gateway_wizard !== true) window.goCoreNotice?.maybeOpen(data, !!opts?.deferSecondary);
     applyOutboundTlsStatus(data.outbound_tls);
     const pwdState = document.getElementById('setPwdState');
     if(pwdState){
@@ -31004,7 +31087,7 @@ function switchMainTab(tab){
     // 用量页默认「全部」：进入时若没有明确的用量范围，回到 all。
     setViewRealm('all');
   }
-  if(tab !== 'analytics' && window.VIEW_REALM === 'all'){
+  if(prevTab === 'analytics' && tab !== 'analytics' && window.VIEW_REALM === 'all'){
     setViewRealm(window.ACTIVE_GATEWAY_REALM || 'intl');
   }
   if(typeof syncAnalyticsRealmButtons === 'function') syncAnalyticsRealmButtons();

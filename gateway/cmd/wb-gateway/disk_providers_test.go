@@ -86,7 +86,7 @@ func TestDiskProvidersAuthority(t *testing.T) {
 		!slices.Contains(ca.Models, "GLM-5.2") || slices.Contains(ca.Models, "glm-5.3-flash") {
 		t.Fatal("CodeArts policy")
 	}
-	if rc.URL != "http://127.0.0.1:1/llm/chat/completions" || rc.Headers["Authorization"] != "Bearer fixture-rc" || rc.Headers["x-client-version"] != "v2.3.4" || !slices.Equal(rc.Models, []string{"raccoon-8c4485", "sn-?*"}) {
+	if rc.URL != "http://127.0.0.1:1/llm/chat/completions" || rc.Headers["Authorization"] != "Bearer fixture-rc" || rc.Headers["x-client-version"] != "v2.3.4" || !slices.Equal(rc.Models, []string{"raccoon-8c4485", "raccoon-*", "sn-?*"}) {
 		t.Fatal("Raccoon policy")
 	}
 	if ua := rc.Headers["User-Agent"]; ua == "" || strings.Contains(strings.ToLower(ua), "workbuddy2api") || !strings.Contains(ua, "Electron/") {
@@ -295,5 +295,28 @@ func TestDiskProvidersInvalidAndRevoked(t *testing.T) {
 	p, _ = diskProviderPolicy(t, dir, cfg)
 	if !p.Features["embeddings"] {
 		t.Fatal("explicit local embedding override lost")
+	}
+}
+
+func TestDiskProvidersCreditsSnapshot(t *testing.T) {
+	now := float64(time.Now().Unix())
+	for _, tc := range []struct {
+		name string
+		row  map[string]any
+		want bool
+	}{
+		{"fresh_zero", map[string]any{"name": "ca", "credits_remain": 0.0, "credits_at": now - 60}, false},
+		{"stale_zero", map[string]any{"name": "ca", "credits_remain": 0.0, "credits_at": now - 7*3600}, true},
+		{"fresh_positive", map[string]any{"name": "ca", "credits_remain": 12.5, "credits_at": now - 60}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, cfg := diskProviderFixture(t)
+			saveAuthority(t, filepath.Join(dir, "codearts", "state.json"), []any{tc.row})
+			_, rows := diskProviderPolicy(t, dir, cfg)
+			_, got := rows["ca"]
+			if got != tc.want {
+				t.Fatalf("%s: got %v want %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }

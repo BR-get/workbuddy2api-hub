@@ -12,6 +12,68 @@ def initialize(runtime):
     app = runtime
 
 
+def _all_models_payload(key_entry=None):
+    """?realm=all 且未定址到单号时的合并目录：按已启用出口汇总并去重。"""
+    merged = []
+    seen = set()
+    filter_by_key = wb_settings.filter_models_by_key(app.ACCOUNTS_DIR) and bool(key_entry)
+
+    def add(items, realm):
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("id") or "").strip()
+            if not mid or mid.lower() in seen:
+                continue
+            if filter_by_key and not wb_settings.key_allows_model(key_entry, mid):
+                continue
+            seen.add(mid.lower())
+            row = dict(item)
+            row["realm"] = realm
+            merged.append(row)
+
+    pool = getattr(app, "POOL", None)
+    pool_accounts = list(getattr(pool, "accounts", ()) or ()) if pool is not None else []
+    active_wb_realms = {
+        (getattr(a, "realm", None) or "intl")
+        for a in pool_accounts
+        if not getattr(a, "disabled", False) and not getattr(a, "manual_disabled", False)
+    }
+    exposed = (wb_settings.load(app.ACCOUNTS_DIR) or {}).get("exposed_models") or {}
+    for realm in ("intl", "cn"):
+        if realm != getattr(app, "CURRENT_REALM", "intl") and realm not in active_wb_realms:
+            continue
+        try:
+            entries = app.fetch_models(realm=realm)
+            wb_data = [app.model_entry(mid, meta, realm) for mid, meta in entries]
+            allow = exposed.get(realm)
+            if isinstance(allow, list) and allow:
+                allowed = {str(x).lower() for x in allow}
+                wb_data = [m for m in wb_data
+                           if str(m.get("id", "")).lower() in allowed]
+            add(wb_data, realm)
+        except Exception:
+            pass
+    try:
+        cfg = wb_codearts.load_config(app.ACCOUNTS_DIR)
+        if wb_codearts.configured_config(cfg):
+            add(wb_codearts.model_entries(cfg), "codearts")
+    except Exception:
+        pass
+    try:
+        cfg = wb_raccoon.load_config(app.ACCOUNTS_DIR)
+        if wb_raccoon.configured_config(cfg):
+            add(wb_raccoon.model_entries(cfg), "raccoon")
+    except Exception:
+        pass
+    return {
+        "object": "list",
+        "data": merged,
+        "realm": "all",
+        "catalog": {"source": "all"},
+    }
+
+
 
 
 
@@ -73,7 +135,11 @@ class ModelRoutes:
     def _get_v1_models(self):
         if not self._authorized():
             return
-        req_realm = self._request_realm() or app.CURRENT_REALM
+        requested = self._request_realm()
+        pinned = app.pinned_account() if hasattr(app, "pinned_account") else None
+        if requested == "all" and pinned is None:
+            return self._json(200, _all_models_payload(self.key_entry))
+        req_realm = app.CURRENT_REALM if requested in (None, "all") else requested
         if req_realm == "codearts":
             return self._get_codearts_models()
         if req_realm == "raccoon":

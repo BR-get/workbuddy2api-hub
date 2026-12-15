@@ -1,3 +1,14 @@
+## v2.7.4
+
+- **Go 内核版本提示弹窗**：面板首次打开本版本时主动弹窗提示当前内置 Go 核心仍存在已知 Bug，可一键**切换回 Python 内核**（保留当前 SQLite 账本）或**前往迁移至独立 Go 仓库 `workbuddy2api-hub-go`**（每版本只提醒一次，不再打扰）；Go 升级向导亦同步追加说明。
+- **修复与增强合集（#133、#135、#137–#141）**：
+  - 补全 `release/portable.txt` 中的 `web/go-policies.js`，并在发布清单单测中增加 `frontend/web/` 全量文件校验（#135）。
+  - Go 网关 `/v1/responses` 兼容 `truncation: "auto"`（#133）并合入命名空间同名工具路由与 `sequential_cutoff` 处理（#141）。
+  - `/v1/audio/speech` 支持按面板开关与 `stream_format: "audio"` 启用 PCM 流式音频直出（#140）。
+  - 补齐 `WB_PANEL_LOOPBACK_OPEN` 本机环回面板在开启 Go 网关后 `/realm`、`/v1/models` 等目录与汇总接口的免密放行（#137）。
+  - Go 网关接入 CodeArts `credits_remain` 余额快照，自动跳过 6 小时内确认 0 积分的账号（#139）。
+  - 面板新增「全部」出口视图及多出口合并模型目录，同步修正 `/v1/models?realm=all` 合并逻辑、Key 模型过滤、Go 网关 `raccoon-*` 通配与 `AUTO_ROUTE` 默认行为（#138）。
+
 ## v2.7.3
 
 - M21–M30 增加独立网关断流恢复和用量待核对记录。配置读取遇到并发写入时短暂重试，失败时拒绝推理。

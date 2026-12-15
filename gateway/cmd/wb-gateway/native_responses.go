@@ -90,19 +90,20 @@ func (t *responseTool) item(status string, args string) responseObject {
 }
 
 type responseTranslator struct {
-	stream                   bool
-	emit                     func([]byte) error
-	err                      error
-	seq                      int
-	body, custom, namespaces responseObject
-	output                   []responseObject
-	tools                    map[float64]*responseTool
-	text, reason             strings.Builder
-	printed                  printedCallFilter
-	recovered                []map[string]any
-	msgID, reasonID          string
-	msgIndex, reasonIndex    int
-	finish                   string
+	stream                bool
+	emit                  func([]byte) error
+	err                   error
+	seq                   int
+	body, custom          responseObject
+	names                 *protocolToolNames
+	output                []responseObject
+	tools                 map[float64]*responseTool
+	text, reason          strings.Builder
+	printed               printedCallFilter
+	recovered             []map[string]any
+	msgID, reasonID       string
+	msgIndex, reasonIndex int
+	finish                string
 }
 
 func (r *responseTranslator) frame(name string, data responseObject) ([]byte, error) {
@@ -233,8 +234,9 @@ func (r *responseTranslator) tool(tc responseObject) {
 }
 
 func (t *responseTool) open(r *responseTranslator) {
-	t.name, t.namespace = protocolResolveTool(t.name, r.namespaces)
-	_, t.custom = r.custom[t.name]
+	wire, tool := r.names.resolve(t.name, "")
+	t.name, t.namespace = tool.name, tool.namespace
+	_, t.custom = r.custom[wire]
 	prefix := "fc_"
 	if t.custom {
 		prefix = "ctc_"
@@ -388,7 +390,8 @@ func translateResponses(plan nativePlan, src io.Reader, emit func([]byte) error)
 			body[key] = v
 		}
 	}
-	r := responseTranslator{stream: plan.Stream, emit: emit, body: body, custom: custom, namespaces: chatMap(plan.Plan["namespace_map"]), tools: make(map[float64]*responseTool),
+	names, _ := plan.Plan["tool_names"].(*protocolToolNames)
+	r := responseTranslator{stream: plan.Stream, emit: emit, body: body, custom: custom, names: names, tools: make(map[float64]*responseTool),
 		msgID: responseID("msg_"), reasonID: responseID("rs_"), msgIndex: -1, reasonIndex: -1}
 	usage, err := readChatSSE(src, r.consume)
 	result := nativeResult{Usage: usage}
