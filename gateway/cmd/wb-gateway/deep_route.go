@@ -23,7 +23,7 @@ import "workbuddy2api-hub/wb-gateway/internal/dispatch"
 // autoRouteRealm returns the realm implied by a model name, or "" when the
 // name does not disambiguate.
 //
-// The two inputs are the policy's account list (carrying Realm and Models) and
+// The inputs are the policy's account list (carrying Realm and Models) and
 // the per-account route catalogue. An account's own `Models` list is the
 // authoritative answer to "can this realm serve the model"; `routeModels`
 // widens that for chat routes where the catalogue is per-route.
@@ -35,16 +35,18 @@ func autoRouteRealm(model string, accounts []dispatch.Account, routeModels map[s
 	if isCNOnlyModel(name) {
 		return "cn"
 	}
-	cn, codearts := realmsServing(name, accounts, routeModels)
-	switch {
-	case codearts && !cn:
-		return "codearts"
-	case cn && !codearts:
-		return "cn"
-	default:
-		// Both sides serve it (or neither does): follow the panel default.
-		return defaultRealm
+	seen := map[string]bool{}
+	for _, a := range accounts {
+		if a.Enabled && diskRealm(a.Realm) && (containsFold(a.Models, name) || containsFold(routeModels[a.UID]["chat"], name)) {
+			seen[a.Realm] = true
+		}
 	}
+	if len(seen) == 1 {
+		for realm := range seen {
+			return realm
+		}
+	}
+	return defaultRealm
 }
 
 // isCNOnlyModel reports the free WorkBuddy models. These are hardcoded because
@@ -56,42 +58,6 @@ func isCNOnlyModel(name string) bool {
 		return true
 	}
 	return false
-}
-
-// realmsServing reports whether the pool can serve the model from cn and/or
-// codearts.
-//
-// An account with an empty Models list is treated as "unknown", not "serves
-// everything": a cold process has no catalogue yet, and routing on a wrong
-// guess would send a free model to a paid exit. `routeModels` supplies the
-// per-route chat catalogue when the account-level list is absent.
-func realmsServing(model string, accounts []dispatch.Account, routeModels map[string]map[string][]string) (cn, codearts bool) {
-	for _, a := range accounts {
-		if !a.Enabled {
-			continue
-		}
-		served := containsFold(a.Models, model)
-		if !served {
-			if byRoute, ok := routeModels[a.UID]; ok {
-				for _, models := range byRoute {
-					if containsFold(models, model) {
-						served = true
-						break
-					}
-				}
-			}
-		}
-		if !served {
-			continue
-		}
-		switch a.Realm {
-		case "cn":
-			cn = true
-		case "codearts":
-			codearts = true
-		}
-	}
-	return cn, codearts
 }
 
 func containsFold(list []string, want string) bool {

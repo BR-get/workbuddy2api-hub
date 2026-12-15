@@ -13,6 +13,8 @@ import (
 type deepMediaBudget map[string]mediaPrice
 
 type mediaPrice struct {
+	tags                                []string
+	imageMeasured                       bool
 	Available                           *float64
 	Revision                            string
 	Daily                               float64

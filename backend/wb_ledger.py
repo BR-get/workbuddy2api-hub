@@ -725,6 +725,11 @@ class Ledger:
             self._hybrid_owner = _HybridOwner(epoch)
             return self._hybrid_owner
 
+    def go_usage_review_count(self):
+        # Holds for missing usage are distinct from unsettled intents.
+        with self.connect() as cx:
+            return cx.execute("SELECT count(*) FROM extra WHERE name='go_usage_review'").fetchone()[0]
+
     def hybrid_counts(self):
         with self.connect() as cx:
             counts = dict(cx.execute("SELECT name,count(*) FROM extra WHERE name IN "

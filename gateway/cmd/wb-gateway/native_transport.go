@@ -340,6 +340,7 @@ func (r idleReader) Read(b []byte) (int, error) {
 }
 
 type attemptResult struct {
+	safeRetry bool
 	nativeResult
 	status int
 	kind   string
@@ -419,7 +420,14 @@ func (g *gateway) attempt(parent context.Context, p nativePlan, emit func([]byte
 			var detail []byte
 			if res.ContentLength != 0 && res.ContentLength <= 16384 {
 				stop := time.AfterFunc(250*time.Millisecond, func() { cancel(errBody) })
-				detail, _ = io.ReadAll(io.LimitReader(res.Body, 16385))
+				var readErr error
+				detail, readErr = io.ReadAll(io.LimitReader(res.Body, 16385))
+				if g.deep != nil && readErr == nil && len(detail) <= 16384 {
+					var envelope map[string]json.RawMessage
+					if json.Unmarshal(detail, &envelope) == nil && envelope != nil {
+						out.safeRetry = envelope["usage"] == nil && envelope["choices"] == nil && envelope["output"] == nil && envelope["content"] == nil && (envelope["message"] != nil || envelope["error"] != nil)
+					}
+				}
 				stop.Stop()
 			}
 			if g.deep != nil && len(detail) <= 16384 && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "json") {

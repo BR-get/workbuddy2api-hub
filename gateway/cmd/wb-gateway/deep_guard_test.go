@@ -99,7 +99,7 @@ func TestFitContextWindowRefusesWhenImpossible(t *testing.T) {
 func TestFitContextWindowExplicitMaxHonouredAsUpperBound(t *testing.T) {
 	// Client asked for 8k output; that already fits, so nothing should change.
 	p := providerObject{
-		"messages":  []any{providerObject{"role": "user", "content": "hi"}},
+		"messages":   []any{providerObject{"role": "user", "content": "hi"}},
 		"max_tokens": float64(8000),
 	}
 	msg := fitContextWindow(p, "deepseek-v4.1-flash-1017", nil)

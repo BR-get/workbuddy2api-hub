@@ -55,6 +55,10 @@ _LABELS = {
 def _metrics(data):
     # Never expose arbitrary control-plane keys or diagnostic strings.
     out = {k: _count(data[k]) for k in _COUNTERS if k in data}
+    import wb_settings
+    for key in wb_settings.GO_OPTIONS:
+        if type(data.get(key)) is bool:
+            out[key] = data[key]
     for name, allowed in _LABELS.items():
         raw = data.get(name, {})
         if not isinstance(raw, dict):

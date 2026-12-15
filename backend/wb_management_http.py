@@ -622,7 +622,7 @@ class ManagementRoutes:
     def _get_settings(self):
         if not self._authorized():
             return
-        return self._json(200, app.runtime_settings_view())
+        return self._json(200, {**app.runtime_settings_view(), **wb_settings.go_options(app.ACCOUNTS_DIR)})
 
     def _get_updates(self):
         return wb_management_panel.get_updates(app, self)
@@ -765,6 +765,19 @@ class ManagementRoutes:
                 "settings_corrupt",
             )
         try:
+            if any(k in payload for k in (*wb_settings.GO_OPTIONS, "panel_loopback_open")):
+                try:
+                    options = wb_settings.save_go_options(app.ACCOUNTS_DIR, payload)
+                except wb_settings.SettingsCorrupt:
+                    raise
+                except ValueError:
+                    return self._error(400, "expected Go option booleans only", "invalid_request_error")
+                except OSError:
+                    return self._error(500, "cannot save Go options", "settings_io")
+                control = getattr(app, "_HYBRID_CONTROL", None)
+                managed = getattr(control, "managed_panel", False) is True
+                pending = managed and not control.reload_settings()
+                return self._json(200, {"ok": True, "policy_pending": pending, **options})
             if "chat_concurrency" in payload:
                 return wb_chat_scheduling.save(app, self, payload)
             if "usage_db_upgrade" in payload:

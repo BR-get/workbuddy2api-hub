@@ -40,7 +40,19 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 	seen := map[string]bool{}
 	custom := protocolObject{}
 	var tools []any
-	for _, item := range raw {
+	flat := raw
+	var names protocolObject
+	if route == "responses" {
+		var err error
+		flat, names, err = protocolExpandTools(raw)
+		if err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			plan["namespace_map"] = names
+		}
+	}
+	for _, item := range flat {
 		tool := chatMap(item)
 		typ := tool["type"]
 		if typ != nil && typ != "function" && !(typ == "custom" && route == "responses") && !(typ == "custom" && route == "messages" && tool["input_schema"] != nil) {
@@ -56,6 +68,9 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 			return errProtocolTool
 		}
 		seen[name] = true
+		if len(names) > 0 && names[name] == nil {
+			names[name] = ""
+		}
 		fn := protocolObject{"name": name}
 		copyProtocolFields(fn, src, "description strict")
 		if src["description"] != nil {
@@ -150,6 +165,10 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 			if fn := chatMap(ref["function"]); fn != nil {
 				name = chatString(fn["name"])
 			}
+			name, ns := protocolResolveTool(name, names)
+			if ref["namespace"] != nil && (ns == "" || ref["namespace"] != ns) {
+				return errProtocolTool
+			}
 			if !seen[name] || allowed[name] || (ref["type"] != "function" && ref["type"] != "custom") || (ref["type"] == "custom") != (custom[name] == true) {
 				return errProtocolTool
 			}
@@ -172,7 +191,7 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 	}
 	value := chatString(choice)
 	if m := chatMap(choice); m != nil {
-		if !protocolKeys(m, "type name function disable_parallel_tool_use") {
+		if !protocolKeys(m, "type name function namespace disable_parallel_tool_use") {
 			return errProtocolTool
 		}
 		if route == "messages" && m["disable_parallel_tool_use"] == true {
@@ -185,6 +204,11 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 			value = chatString(m["name"])
 			if fn := chatMap(m["function"]); fn != nil {
 				value = chatString(fn["name"])
+			}
+			var ns string
+			value, ns = protocolResolveTool(value, names)
+			if m["namespace"] != nil && (ns == "" || m["namespace"] != ns) {
+				return errProtocolTool
 			}
 			if !seen[value] {
 				return errProtocolTool

@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
+
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,12 +55,16 @@ func (g *gateway) deepProvider(w http.ResponseWriter, r *http.Request, account d
 		return nil, 400, err
 	}
 	if route != "embeddings" {
-		if os.Getenv("WB_GO_AUTO_TRIM") == "1" {
+		var policy *deepPolicy
+		if g.deep != nil {
+			policy = g.deep.policy.Load()
+		}
+		if goOption("AUTO_TRIM", policy != nil && policy.AutoTrim) {
 			if trimmed, dropped := trimProviderPayload(payload); trimmed {
 				logTrim(route, model, dropped)
 			}
 		}
-		if realm == "codearts" && os.Getenv("WB_GO_CONTEXT_GUARD") == "1" {
+		if realm == "codearts" && goOption("CONTEXT_GUARD", policy != nil && policy.ContextGuard) {
 			if msg := fitContextWindow(payload, model, nil); msg != "" {
 				return nil, 400, contextWindowError(msg)
 			}

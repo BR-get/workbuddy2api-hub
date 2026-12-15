@@ -107,9 +107,9 @@ func TestDeepEngineAppliesPolicyHeaderTimeout(t *testing.T) {
 		p.Limit, p.WaitMS = 4, 2000
 		p.Keys = []dispatch.Key{{Enabled: true, Secret: "synthetic", ID: "key"}}
 		p.Accounts = []dispatch.Account{
-		{Enabled: true, UID: "account-1", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-1"}},
-		{Enabled: true, UID: "account-2", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-2"}},
-	}
+			{Enabled: true, UID: "account-1", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-1"}},
+			{Enabled: true, UID: "account-2", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-2"}},
+		}
 		if !g.deep.install(p) {
 			t.Fatal("install failed")
 		}

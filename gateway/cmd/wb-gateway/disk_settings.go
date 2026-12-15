@@ -52,7 +52,10 @@ func diskSettings(raw []byte, p *deepPolicy) error {
 	if next.Aliases, ok = diskAliases(m); !ok {
 		return errors.New("invalid gateway model aliases")
 	}
-	if next.Prompt, next.ReplacePrompt, ok = diskPrompt(m); !ok {
+	if !diskRouting(m, &next) {
+		return errors.New("invalid gateway routing policy")
+	}
+	if next.Prompt, next.ReplacePrompt, ok = diskPrompt(m); !ok || !loadGoOptions(m, &next) {
 		return errors.New("invalid gateway prompt")
 	}
 	if next.Upstream, ok = diskUpstream(m); !ok {

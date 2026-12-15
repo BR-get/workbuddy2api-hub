@@ -220,7 +220,7 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/status":
 		var active, settled int64
 		var deepQueued, chatLimit, chatActive int
-		var blocked bool
+		var blocked, autoRoute, autoTrim, guard, retry bool
 		if g.deep != nil {
 			active = g.deep.active.Load()
 			settled = g.deep.settled.Load()
@@ -239,6 +239,10 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 			}
 			if policy != nil {
 				chatLimit = policy.Limit
+				autoRoute = goOption("AUTO_ROUTE", policy.AutoRoute)
+				autoTrim = goOption("AUTO_TRIM", policy.AutoTrim)
+				guard = goOption("CONTEXT_GUARD", policy.ContextGuard)
+				retry = policy.RetryTransient
 			}
 			blocked = g.deep.blocked.Load() || !policy.current()
 		}
@@ -257,6 +261,7 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 			"ok": true, "epoch": g.cfg.Epoch, "version": version,
 			"independent": g.deep != nil, "deep_active": active, "deep_settled": settled, "deep_blocked": blocked, "active_engine": "go", "mode": g.mode, "hits": g.hits, "native_routes": g.cfg.NativeRoutes,
 			"managed_panel": g.panel != nil, "panel_healthy": panelHealthy, "panel_restarts": panelRestarts, "panel_pid": panelPID,
+			"go_auto_route": autoRoute, "go_auto_trim": autoTrim, "go_context_guard": guard, "go_retry_transient": retry,
 			"deep_queued": deepQueued, "deep_chat_limit": chatLimit, "deep_chat_active": chatActive,
 			"queued": g.queued, "goroutines": runtime.NumGoroutine(),
 			"outbound_active": g.outboundActive, "outbound_calls": g.outboundCalls, "outbound_errors": g.outboundErrors,

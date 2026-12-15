@@ -339,6 +339,17 @@ func (s *Store) Commit(id string, row map[string]any) error {
 			if e.Key == nil || *e.Key != m.Reservation.Key {
 				return ErrConflict
 			}
+			// A live request with a known terminal failure is never replayed.
+			// Keep its quota hold separate from usage (which remains unknown).
+			if e.Outcome == "upstream_aborted" && row["usage_missing"] == true && row["review_required"] == true {
+				data, err := json.Marshal(m)
+				if err != nil {
+					return err
+				}
+				if err = one(tx, "INSERT INTO extra(name,data,stamp) VALUES('go_usage_review',?,?)", data, time.Now().UnixNano()); err != nil {
+					return err
+				}
+			}
 			m.Reservation = nil
 		}
 		if previous, ok := s.settling[id]; ok && previous != digest {
