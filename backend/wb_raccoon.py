@@ -31,6 +31,7 @@ import uuid
 
 import wb_settings
 import wb_go_outbound
+import wb_identity
 import wb_socks5
 import wb_time
 
@@ -2885,6 +2886,8 @@ def build_chat_body(payload, config=None):
     )
     for _marker in [k for k in body if str(k).startswith("_")]:
         body.pop(_marker, None)
+    for _hint in wb_identity.CLIENT_ONLY_CHAT_FIELDS:
+        body.pop(_hint, None)
     if isinstance(body.get("messages"), list):
         msgs = normalize_roles(body["messages"])
         msgs = [m for m in msgs if isinstance(m, dict)]
