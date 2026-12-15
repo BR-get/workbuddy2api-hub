@@ -408,6 +408,30 @@ func (s *Store) Unresolved(id string) error {
 	})
 }
 
+// ClearUnresolved removes quarantined unresolved markers after operator review
+// and clears the sticky blocked flag when SQLite succeeds.
+func (s *Store) ClearUnresolved() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cleared int64
+	err := s.writeLocked(func(tx *sql.Tx) error {
+		res, err := tx.Exec("DELETE FROM extra WHERE name='hybrid_unresolved'")
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		cleared = n
+		return nil
+	})
+	if err == nil {
+		s.blocked = false
+	}
+	return cleared, err
+}
+
 // Quota returns token and credit totals since an inclusive Unix second.
 // Daily tokens exclude client aborts. For the cumulative key credit limit,
 // pass since=0 and include compacted history as well as live events.

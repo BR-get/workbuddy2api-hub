@@ -51,7 +51,11 @@ func protocolExpandTools(raw []any) ([]any, protocolObject, error) {
 						m["parameters"] = m["input_schema"]
 					}
 				}
-				names[strings.TrimSpace(chatString(src["name"]))] = parent
+				childName := strings.TrimSpace(chatString(src["name"]))
+				if !protocolToolName.MatchString(childName) {
+					return errProtocolTool
+				}
+				names[childName] = parent
 			}
 			flat = append(flat, m)
 		}

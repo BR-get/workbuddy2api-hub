@@ -120,3 +120,35 @@ func TestDiskAccountsStaticAndIntl(t *testing.T) {
 		t.Fatal("intl routing")
 	}
 }
+
+func TestDiskAccountsIntlFlashAliasDefault(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WB_CN_CHAT_UPSTREAM", "")
+	exp := time.Now().Unix() + 300
+	payload, _ := json.Marshal(map[string]any{"sub": "intl-flash", "exp": exp, "iss": "https://www.workbuddy.ai"})
+	token := "header." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+	saveAuthority(t, filepath.Join(dir, "intl.json"), map[string]any{"accessToken": token, "product": "cli", "disabledModels": []string{"deepseek-v4.1-flash-sg"}})
+	for _, env := range []string{"", "auto", "0", "false"} {
+		t.Setenv("WB_INTL_MODEL_ALIAS", env)
+		p := &deepPolicy{}
+		if e := diskAccounts(dir, []byte("{}"), p); e != nil || len(p.Accounts) != 1 {
+			t.Fatalf("env=%q failed: %v", env, e)
+		}
+		if got := p.IntlModels["deepseek-v4.1-flash"]; got != "" {
+			t.Fatalf("env=%q unexpectedly mapped flash -> %q", env, got)
+		}
+		if !slices.Contains(p.Accounts[0].Models, "deepseek-v4.1-flash") {
+			t.Fatalf("env=%q dropped free deepseek-v4.1-flash when -sg disabled: %v", env, p.Accounts[0].Models)
+		}
+	}
+	for _, env := range []string{"1", "force", "on"} {
+		t.Setenv("WB_INTL_MODEL_ALIAS", env)
+		p := &deepPolicy{}
+		if e := diskAccounts(dir, []byte("{}"), p); e != nil {
+			t.Fatalf("env=%q failed: %v", env, e)
+		}
+		if got := p.IntlModels["deepseek-v4.1-flash"]; got != "deepseek-v4.1-flash-sg" {
+			t.Fatalf("env=%q expected flash-sg alias, got %q", env, got)
+		}
+	}
+}

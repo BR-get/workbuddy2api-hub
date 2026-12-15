@@ -147,6 +147,20 @@ class GatewayControl:
         if result.get("epoch") != self.epoch:
             raise ValueError("gateway epoch mismatch")
 
+    def clear_unresolved(self):
+        if self.independent:
+            result = self._admin("/clear-unresolved", 5, {"epoch": self.epoch})
+            if result.get("epoch") != self.epoch:
+                raise ValueError("gateway epoch mismatch")
+            return int(result.get("cleared", 0))
+        if self.native:
+            cleared = self.native.db.clear_hybrid_unresolved()
+            self.native.blocked = False
+            return cleared
+        import wb_ledger
+        store = wb_ledger.store(self.proxy.USAGE_LOG)
+        return store.clear_hybrid_unresolved() if store is not None else 0
+
     def reload_settings(self):
         try:
             self.panel_action("reload")

@@ -11,6 +11,14 @@ var protocolToolName = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 
 const protocolCustomHint = "This is a freeform tool. Put the COMPLETE raw payload into the single 'input' string parameter, verbatim. Do not wrap it in JSON, do not wrap it in markdown code fences, do not add commentary."
 
+func isResponsesServerWebSearch(typ any) bool {
+	switch chatString(typ) {
+	case "web_search", "web_search_preview", "web_search_preview_2025_03_11":
+		return true
+	}
+	return false
+}
+
 func protocolTools(route string, body, out, plan protocolObject) error {
 	var raw []any
 	if v := body["tools"]; v != nil {
@@ -56,6 +64,9 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 	for _, item := range flat {
 		tool := chatMap(item)
 		typ := tool["type"]
+		if route == "responses" && tool != nil && isResponsesServerWebSearch(typ) {
+			continue
+		}
 		if typ != nil && typ != "function" && !(typ == "custom" && route == "responses") && !(typ == "custom" && route == "messages" && tool["input_schema"] != nil) {
 			return errProtocolTool
 		}

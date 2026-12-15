@@ -20,6 +20,8 @@ class PanelAssets(unittest.TestCase):
         self.assertNotIn(b"<!--wb-panel:", page)
         self.assertEqual(page.count(b'id="kernelSelftest"'), 1)
         self.assertEqual(page.count(b"'/settings/gateway/selftest'"), 1)
+        self.assertEqual(page.count(b'id="kernelClearUnresolved"'), 1)
+        self.assertEqual(page.count(b"'/settings/gateway/clear-unresolved'"), 1)
         self.assertIn(b'data-ui-language="__WB_UI_LANGUAGE__"', page)
         for name in ("kernel.js", "go-policies.js", "kernel.css", "kernel.html", "monitor.html",
                      "selftest.html", "selftest.css", "selftest.js"):
@@ -71,6 +73,28 @@ class PanelAssets(unittest.TestCase):
             db = ledger.Ledger(tmp, lambda _: "")
             self.assertEqual(db.go_usage_review_count(), 1)
             self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+
+    def test_clear_hybrid_unresolved(self):
+        import sqlite3
+        import wb_ledger as ledger
+        import wb_gateway_control as control
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as tmp:
+            with closing(sqlite3.connect(Path(tmp, ledger.NAME))) as cx, cx:
+                ledger._create(cx)
+                ledger._save(cx, ledger._blank())
+                cx.execute("INSERT INTO extra(name) VALUES ('hybrid_unresolved'),('hybrid_intent')")
+            db = ledger.Ledger(tmp, lambda _: "")
+            self.assertEqual(db.clear_hybrid_unresolved(), 1)
+            self.assertEqual(db.hybrid_counts(), dict(pending=1, unresolved=0))
+            db.hybrid_close()
+            del db
+            ctl = control.GatewayControl.__new__(control.GatewayControl)
+            ctl.independent = True
+            ctl.native = None
+            ctl.epoch = "e1"
+            ctl._admin = lambda path, timeout, payload=None: {"ok": True, "epoch": "e1", "cleared": 2}
+            self.assertEqual(ctl.clear_unresolved(), 2)
 
     def test_asset_change(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(assets, "_WEB", Path(tmp)):

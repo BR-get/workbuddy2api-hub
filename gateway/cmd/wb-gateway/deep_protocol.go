@@ -44,7 +44,7 @@ func deepProtocolPolicy(route string, body map[string]any, model string, policy 
 	case "chat":
 		fields += "reasoning enable_thinking safety_identifier modalities messages max_tokens max_completion_tokens stream_options stop seed n top_k min_p frequency_penalty presence_penalty repetition_penalty response_format parallel_tool_calls functions function_call user logprobs top_logprobs logit_bias reasoning_effort reasoningEffort thinking prompt_cache_key cache_retention context_length context_window store prompt_cache_retention"
 	case "responses":
-		fields += "background safety_identifier max_tool_calls input instructions max_output_tokens reasoning reasoning_effort text parallel_tool_calls seed store include user prompt_cache_key prompt_cache_retention truncation"
+		fields += "background safety_identifier client_metadata max_tool_calls input instructions max_output_tokens reasoning reasoning_effort text parallel_tool_calls seed store include user prompt_cache_key prompt_cache_retention truncation"
 	case "messages":
 		fields += "speed cache_control context_management messages system max_tokens stop_sequences thinking output_config top_k"
 	default:
@@ -60,6 +60,11 @@ func deepProtocolPolicy(route string, body map[string]any, model string, policy 
 	}
 	if v := body["prompt_cache_retention"]; v != nil {
 		if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {
+			return zero, errProtocolField
+		}
+	}
+	if v := body["client_metadata"]; v != nil {
+		if chatMap(v) == nil {
 			return zero, errProtocolField
 		}
 	}

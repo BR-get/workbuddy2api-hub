@@ -730,6 +730,17 @@ class Ledger:
         with self.connect() as cx:
             return cx.execute("SELECT count(*) FROM extra WHERE name='go_usage_review'").fetchone()[0]
 
+    def clear_hybrid_unresolved(self):
+        if self._hybrid_identity is not None:
+            with self._hybrid_write() as cx:
+                cur = cx.execute("DELETE FROM extra WHERE name='hybrid_unresolved'")
+                return int(cur.rowcount or 0)
+        with self._hybrid_lock:
+            self._drop_hybrid_writer()
+            with self.connect(True) as cx:
+                cur = cx.execute("DELETE FROM extra WHERE name='hybrid_unresolved'")
+                return int(cur.rowcount or 0)
+
     def hybrid_counts(self):
         with self.connect() as cx:
             counts = dict(cx.execute("SELECT name,count(*) FROM extra WHERE name IN "

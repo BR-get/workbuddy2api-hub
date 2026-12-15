@@ -54,6 +54,7 @@
   }
   let data=null, dirty=false, reading=false, switching=false, submitting=false, until=0, timer=0, stale=false;
   let testing=false, managed=false, restarting=null, message='', actionError=false;
+  let unresolvedMsg='', unresolvedError=false;
   const upgradeReasons = new Map([
     ['ready','已通过 Go 启动检查。'],
     ['legacy','请先备份，再到用量存储将旧账本转换为 SQLite。'],
@@ -214,6 +215,8 @@
     policies.lock(busy || testing,reading);
     selftest.block(busy || (managed && (!data.runtime?.ok || data.runtime.panel_healthy===false)));
     el('RestartPanel').disabled=el('Reload').disabled=!managed || busy || testing || reading || !data.runtime?.ok;
+    const hasUnresolved=(data?.ledger?.unresolved ?? data?.runtime?.unresolved)>0;
+    el('ClearUnresolved').disabled=busy || testing || reading || !hasUnresolved;
     el('Rollback').disabled=busy || reading || testing || upgrade?.mode!=='go' || upgrade.locked!==false;
     el('SwitchGo').disabled=busy || reading || testing || !canUseGo();
     el('UpgradeLegacy').disabled=busy || testing;
@@ -257,6 +260,13 @@
     if(stale) warnings.push(reasons.stale);
     el('Notice').hidden=!warnings.length;
     text('Notice',[...new Set(warnings)].map(tr).join('\n'));
+    const hasUnresolved=unresolved>0;
+    if(!hasUnresolved && !unresolvedError && unresolvedMsg && unresolvedMsg!=='已核销未决账单并解除锁定。'){
+      unresolvedMsg='';
+    }
+    el('UnresolvedBar').hidden=!hasUnresolved && !unresolvedMsg;
+    text('UnresolvedStatus',tr(unresolvedMsg || (hasUnresolved?'存在未决账单时请先核对账本与最近请求，确认后可解除暂停锁。':'')));
+    el('UnresolvedStatus').dataset.warn=(unresolvedError || hasUnresolved)?'1':'0';
     const state=!rt.ok?'连接异常':blocked?(managed && !unresolved?'请求已暂停':'结算异常'):
       managed && rt.panel_healthy===false?'面板异常':'运行中';
     text('State',tr(state));
@@ -382,6 +392,30 @@
   }
   el('RestartPanel').onclick=()=>manage(true);
   el('Reload').onclick=()=>manage(false);
+  el('ClearUnresolved').onclick=async ()=>{
+    if(submitting || testing || reading || el('ClearUnresolved').disabled) return;
+    if(!confirm(tr('确定核销未决账单并恢复 Go 原生请求？请先确认账本与最近请求。'))) return;
+    submitting=true;
+    clearTimeout(timer);
+    unresolvedError=false;
+    unresolvedMsg='正在核销未决账单…';
+    text('UnresolvedStatus',tr(unresolvedMsg));
+    el('UnresolvedStatus').dataset.warn='0';
+    controls();
+    try{
+      const result=await postJSON('/settings/gateway/clear-unresolved',{});
+      if(!result?.ok) throw new Error('clear failed');
+      unresolvedError=false;
+      unresolvedMsg='已核销未决账单并解除锁定。';
+    }catch{
+      unresolvedError=true;
+      unresolvedMsg='核销未决账单失败，请检查运行日志。';
+    }finally{
+      submitting=false;
+      controls();
+      refresh();
+    }
+  };
   async function save(apply){
     if(upgrade || managed || testing || !data || submitting || switching || stale) return;
     if(apply && !confirm(tr('确定重启网关内核？切换期间暂不接收新请求，超时后保留当前内核。'))) return;
@@ -407,7 +441,7 @@
     }
   }
   el('Modes').addEventListener('change',()=>{dirty=true;text('Hint',tr('修改尚未保存'));controls();});
-  el('Refresh').onclick=()=>{dirty=false;stale=false;upgradeMessage='';upgradeError=false;refresh();};
+  el('Refresh').onclick=()=>{dirty=false;stale=false;upgradeMessage='';upgradeError=false;unresolvedMsg='';unresolvedError=false;refresh();};
   el('Save').onclick=()=>save(false);
   el('Apply').onclick=()=>save(true);
   const wake=()=>{if(visible())refresh();else if(!switching)clearTimeout(timer);};

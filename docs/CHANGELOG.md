@@ -7,6 +7,10 @@
 - 已知限制包括远程文件、托管工具和音频输入。Token 数为估算值，不能用作账单。
 
 - 合并 #127（#124）在 Go 原生网关补齐 Python 的 11-128 渠道指纹清洗，覆盖 DSH、Claude Code、Codex CLI、TraeCode、OhMyOpenCode 提示词、计费归因头与工具描述，并支持 `WB_PRESERVE_REQUEST_CONTRACT` 与 `WB_SANITIZE_LOOSE_BILLING`（修复 #126）。
+- 修复 Go 独立内核国际版默认把免费 `deepseek-v4.1-flash` 强制改写为付费 `deepseek-v4.1-flash-sg` 的计费问题（#125）。
+- 兼容 Codex CLI `/v1/responses` 请求体中的 `client_metadata` 与被动 `web_search` / `web_search_preview` 工具声明（#120）。
+- 将 Python 与 Go 的小浣熊（Raccoon）默认 `User-Agent` 统一替换为与 `@raccoon/office-desktop` 一致的桌面客户端 UA（支持 `WB_RACCOON_USER_AGENT` 覆盖），解决 `200109` 拦截（#122、#111）。
+- 在 SQLite 主账本、`POST /settings/gateway/clear-unresolved` 及网关内核面板新增「核销未决账单并解锁」操作，用于核对后解除 `hybrid_unresolved` 引发的 503 锁定（#119）。
 - 合并 #128、#118 的异常结束与超时处理。读取上游超时设置，区分首部超时和响应中途断流。异常结束时尝试保留尾部用量。
 - 合并 #112 的旧账本兼容。清除行首空字节，跳过已换行的损坏记录并保存跳过数量。若末行残缺未写完，或一个来源只有损坏记录，则中止转换。转换前请备份原始数据。
 - 合并 #121、#123 的客户端参数兼容。Chat 接受布尔型 store 提示，不提供云端持久化。Responses 仍执行本地历史策略。

@@ -157,6 +157,28 @@ class ManagementRoutes:
             return self._error(503, "gateway_unavailable")
         return self._json(200, {"ok": True})
 
+    def _gateway_clear_unresolved(self):
+        if not self._panel_ok():
+            return self._error(401, "panel password required", "invalid_request_error")
+        if not _gateway_same_origin(self.headers):
+            return self._error(403, "same_origin_required", "invalid_request_error")
+        payload = self._payload_or_error()
+        if payload is None:
+            return
+        if payload:
+            return self._error(400, "expected an empty object", "invalid_request_error")
+        control = getattr(app, "_HYBRID_CONTROL", None)
+        try:
+            if control is not None:
+                cleared = int(control.clear_unresolved())
+            else:
+                import wb_ledger
+                store = wb_ledger.store(app.USAGE_LOG)
+                cleared = store.clear_hybrid_unresolved() if store is not None else 0
+        except Exception:
+            return self._error(503, "gateway_unavailable")
+        return self._json(200, {"ok": True, "cleared": cleared})
+
     def _gateway_wizard(self, write):
         if not self._panel_ok():
             return self._error(401, "panel password required", "invalid_request_error")

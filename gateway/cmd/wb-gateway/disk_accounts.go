@@ -106,10 +106,14 @@ func diskAccounts(dir string, settings []byte, p *deepPolicy) error {
 	}
 	const flash = "deepseek-v4.1-flash"
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("WB_INTL_MODEL_ALIAS"))) {
+	case "1", "true", "yes", "on", "force":
+		p.IntlModels[flash] = flash + "-sg"
 	case "0", "no", "off", "false":
 		delete(p.IntlModels, flash)
 	default:
-		if _, ok := p.IntlModels[flash]; !ok {
+		if slices.Contains(diskChatModels["intl"], flash) {
+			delete(p.IntlModels, flash)
+		} else if _, ok := p.IntlModels[flash]; !ok {
 			p.IntlModels[flash] = flash + "-sg"
 		}
 	}

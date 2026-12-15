@@ -209,6 +209,14 @@ func (g *gateway) admin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "epoch": g.cfg.Epoch})
+	case r.Method == "POST" && r.URL.Path == "/clear-unresolved" && g.deep != nil && g.deep.store != nil:
+		cleared, err := g.deep.store.ClearUnresolved()
+		if err != nil {
+			http.Error(w, "clear unresolved failed", 503)
+			return
+		}
+		g.deep.blocked.Store(false)
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "epoch": g.cfg.Epoch, "cleared": cleared})
 	case r.Method == "POST" && r.URL.Path == "/policy" && g.deep != nil && g.panel == nil:
 		var p deepPolicy
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFrame))

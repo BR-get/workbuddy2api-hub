@@ -530,3 +530,35 @@ func TestSpecialPathAndNoSchemaChanges(t *testing.T) {
 		t.Fatal("v1 schema changed")
 	}
 }
+
+func TestClearUnresolvedUnblocksStoreAndPreservesEvents(t *testing.T) {
+	path := setup(t)
+	s := open(t, path, "epoch")
+	must(t, s.Begin("ok"))
+	must(t, s.Commit("ok", row()))
+	must(t, s.Begin("stuck"))
+	must(t, s.Unresolved("stuck"))
+	counts(t, s, 0, 1)
+	if err := s.Begin("during-block"); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("expected ErrBlocked while unresolved exists, got %v", err)
+	}
+	cleared, err := s.ClearUnresolved()
+	must(t, err)
+	if cleared != 1 {
+		t.Fatalf("expected 1 cleared row, got %d", cleared)
+	}
+	counts(t, s, 0, 0)
+	clearedAgain, err := s.ClearUnresolved()
+	must(t, err)
+	if clearedAgain != 0 {
+		t.Fatalf("expected 0 cleared on second call, got %d", clearedAgain)
+	}
+	must(t, s.Begin("after-unlock"))
+	must(t, s.Commit("after-unlock", row()))
+	tokens, _, err := s.Quota("k1", 0)
+	must(t, err)
+	if tokens != 14 {
+		t.Fatalf("expected historical + post-unlock tokens 14, got %d", tokens)
+	}
+	must(t, s.Close())
+}

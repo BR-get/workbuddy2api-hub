@@ -244,7 +244,10 @@ func TestDeepProtocolReject(t *testing.T) {
 		{"chat", `{"messages":[{"role":"user","content":"x"}],"prompt_cache_retention":" "}`},
 		{"chat", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"file:///x"}}]}]}`},
 		{"responses", `{"input":"x","previous_response_id":"resp_1"}`},
-		{"responses", `{"input":"x","tools":[{"type":"web_search"}]}`},
+		{"responses", `{"input":"x","tools":[{"type":"code_interpreter"}]}`},
+		{"responses", `{"input":"x","client_metadata":"bad"}`},
+		{"responses", `{"input":"x","client_metadata":123}`},
+		{"responses", `{"input":"x","tools":[{"type":"web_search"}],"tool_choice":{"type":"web_search"}}`},
 		{"responses", `{"input":"x","tools":[{"type":"namespace","name":"ns","tools":[]}]}`},
 		{"responses", `{"input":[{"type":"compaction","encrypted_content":"sensitive"}]}`},
 		{"responses", `{"input":"x","store":"true"}`},
@@ -321,5 +324,34 @@ func TestDeepProtocolHistory(t *testing.T) {
 	msgs := chatList(out["messages"])
 	if len(msgs) != 6 || len(chatList(chatMap(msgs[2])["tool_calls"])) != 2 || chatMap(msgs[2])["reasoning"] != "thought" || chatMap(msgs[3])["tool_call_id"] != "b" || chatMap(msgs[4])["tool_call_id"] != "a" || chatMap(msgs[5])["content"] != "next" {
 		t.Fatal(msgs)
+	}
+}
+
+func TestDeepProtocolResponsesCodexCompat(t *testing.T) {
+	p, out := protocolTestPlan(t, "responses", `{
+		"model":"gpt-5",
+		"input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],
+		"client_metadata":{"x-codex-turn-metadata":"{\"workspaces\":{}}"},
+		"tools":[
+			{"type":"function","name":"exec_command","description":"run","strict":false,"parameters":{"type":"object","properties":{}}},
+			{"type":"namespace","name":"mcp__fs","description":"fs","tools":[{"type":"function","name":"read","description":"read","parameters":{"type":"object","properties":{}}}]},
+			{"type":"web_search","external_web_access":true},
+			{"type":"web_search_preview"}
+		]
+	}`, "mock")
+	if out["client_metadata"] != nil {
+		t.Fatalf("client_metadata leaked upstream: %v", out["client_metadata"])
+	}
+	tools := chatList(out["tools"])
+	if len(tools) != 2 {
+		t.Fatalf("expected 2 upstream function tools, got %d: %v", len(tools), tools)
+	}
+	metaTools := chatList(chatMap(p.Plan["response_meta"])["tools"])
+	if len(metaTools) != 4 {
+		t.Fatalf("expected 4 preserved raw tools in response_meta, got %d", len(metaTools))
+	}
+	_, onlySearchOut := protocolTestPlan(t, "responses", `{"input":"hi","tools":[{"type":"web_search"}]}`, "mock")
+	if onlySearchOut["tools"] != nil {
+		t.Fatalf("expected upstream tools to be omitted when only web_search passed, got %v", onlySearchOut["tools"])
 	}
 }

@@ -125,7 +125,7 @@ def snapshot(p):
                 settings=str(path), digest=hashlib.sha256(raw).hexdigest(),
                 default_realm=p.CURRENT_REALM, deny=wb_settings.ip_blacklist(directory),
                 aliases={k.lower(): v for k, v in wb_settings.effective_model_aliases(directory).items()},
-                profiles=profiles, intl_models={m: p.intl_model_alias(m, "intl") for m in p.INTL_MODEL_ALIASES},
+                profiles=profiles, intl_models={m: t for m in p.INTL_MODEL_ALIASES for t in (p.intl_model_alias(m, "intl"),) if t != m},
                 prompt=prompt or p.SYSTEM_PROMPT, replace_prompt=bool(prompt and mode == "custom"),
                 limit=p.MAX_CONCURRENT_CHAT, wait_ms=int(p.CHAT_SLOT_WAIT_SECONDS * 1000),
                 account_limit=wb_settings.account_max_concurrent(directory),

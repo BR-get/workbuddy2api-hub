@@ -196,3 +196,59 @@ func TestDeepEnginePreHeaderTransportErrorDoesNotBlockGateway(t *testing.T) {
 		t.Fatalf("expected follow-up request 200; got code=%d blocked=%t", rec2.Code, g.deep.blocked.Load())
 	}
 }
+
+func TestAdminClearUnresolvedUnblocksDeepEngine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	g := newGateway(bootstrap{Token: "local-secret", Epoch: "test", Internal: "http://127.0.0.1:1", NativeRoutes: []string{"chat"}})
+	defer g.transport.CloseIdleConnections()
+	defer g.upstream.CloseIdleConnections()
+	g.deep = mediaEngine(t, mediaDB(t), "test")
+	g.deep.standalone = true
+	file := filepath.Join(t.TempDir(), "settings.json")
+	p := &deepPolicy{Settings: file, Default: "cn", Upstream: defaultUpstreamTimeouts()}
+	p.Digest = saveAuthority(t, file, map[string]int{"v": 1})
+	p.Limit, p.WaitMS = 4, 2000
+	p.Keys = []dispatch.Key{{Enabled: true, Secret: "synthetic", ID: "key"}}
+	p.Accounts = []dispatch.Account{{Enabled: true, UID: "account-1", Realm: "cn", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer mock-1"}}}
+	if !g.deep.install(p) {
+		t.Fatal("install failed")
+	}
+
+	if err := g.deep.store.Begin("stuck-req"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.deep.store.Unresolved("stuck-req"); err != nil {
+		t.Fatal(err)
+	}
+	g.deep.blocked.Store(true)
+
+	req := httptest.NewRequest("POST", "/clear-unresolved", strings.NewReader(`{"epoch":"test"}`))
+	req.Header.Set(tokenHeader, "local-secret")
+	req.Header.Set(epochHeader, "test")
+	rec := httptest.NewRecorder()
+	g.admin(rec, req)
+	if rec.Code != 200 || g.deep.blocked.Load() {
+		t.Fatalf("expected 200 and unblocked after /clear-unresolved; got code=%d body=%s blocked=%t", rec.Code, rec.Body.String(), g.deep.blocked.Load())
+	}
+	if !strings.Contains(rec.Body.String(), `"cleared":1`) {
+		t.Fatalf("expected cleared:1 in response, got %s", rec.Body.String())
+	}
+	_, unresolved, err := g.deep.store.Counts()
+	if err != nil || unresolved != 0 {
+		t.Fatalf("expected 0 unresolved after clear, got %d (%v)", unresolved, err)
+	}
+
+	chatReq := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"demo","messages":[{"role":"user","content":"hi"}]}`))
+	chatReq.Header.Set("Authorization", "Bearer synthetic")
+	chatRec := httptest.NewRecorder()
+	g.deepRequest(chatRec, chatReq, "chat")
+	if chatRec.Code != 200 || g.deep.blocked.Load() {
+		t.Fatalf("expected unblocked follow-up request 200; got code=%d blocked=%t", chatRec.Code, g.deep.blocked.Load())
+	}
+}

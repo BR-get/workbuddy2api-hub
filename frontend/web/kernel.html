@@ -31,6 +31,10 @@
           <button type="button" id="kernelRestartPanel" disabled>重启管理面板</button>
         </div>
         <div id="kernelNotice" class="kp-notice" role="status" hidden></div>
+        <div id="kernelUnresolvedBar" class="kp-actions" hidden>
+          <span id="kernelUnresolvedStatus" role="status" aria-live="polite"></span>
+          <button type="button" id="kernelClearUnresolved" disabled>核销未决账单并解锁</button>
+        </div>
         <fieldset id="kernelPolicies" disabled>
           <legend>Go 对话策略</legend>
           <p class="kp-note">仅适用于 Go 独立处理的对话。若未生效，请重新加载 Go 配置或重启。环境变量优先。</p>
