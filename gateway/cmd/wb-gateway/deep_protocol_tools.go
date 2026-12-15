@@ -39,6 +39,7 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 	}
 	seen := map[string]bool{}
 	custom := protocolObject{}
+	sanitizeOpts := currentSanitizeOptions()
 	var tools []any
 	flat := raw
 	var names protocolObject
@@ -103,6 +104,9 @@ func protocolTools(route string, body, out, plan protocolObject) error {
 			}
 			fn["description"] = strings.TrimSpace(chatString(src["description"]) + "\n\n" + hint)
 			params = protocolObject{"type": "object", "properties": protocolObject{"input": protocolObject{"type": "string", "description": "Complete raw payload for this tool, verbatim."}}, "required": []any{"input"}}
+		}
+		if desc, ok := fn["description"].(string); ok {
+			fn["description"] = sanitizeToolDescription(desc, sanitizeOpts)
 		}
 		schema := chatMap(params)
 		if schema == nil && params != nil {
