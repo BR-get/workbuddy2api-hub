@@ -71,7 +71,7 @@ def _normalize(path):
 def is_plugin_get_allowed(path):
     """Allowed GET routes in plugin mode (no dashboard/password endpoints)."""
     p = _normalize(path)
-    if p in ("/manage", "/", "/schlen/status", "/favicon.ico"):
+    if p in ("/manage", "/", "/schlen/status", "/schlen/accounts", "/schlen/login/poll", "/favicon.ico"):
         return True
     if p in ("/health", "/healthz", "/realm"):
         return True
@@ -87,7 +87,7 @@ def is_plugin_post_allowed(path):
     p = _normalize(path)
     if p.startswith("/v1/"):
         return True
-    return p in ("/mcp", "/oauth/callback", "/auth/callback")
+    return p in ("/mcp", "/oauth/callback", "/auth/callback", "/schlen/login/start", "/schlen/login/cancel")
 
 
 def _read_panel():

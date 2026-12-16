@@ -25,8 +25,8 @@ class SchlenPluginModeTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(manifest_path))
 
     def test_plugin_get_paths(self):
-        for path in ("/manage", "/schlen/status", "/health", "/v1/models",
-                     "/v1/chat/completions", "/realm", "/oauth/callback"):
+        for path in ("/manage", "/schlen/status", "/schlen/accounts", "/schlen/login/poll",
+                     "/health", "/v1/models", "/v1/chat/completions", "/realm", "/oauth/callback"):
             self.assertTrue(plugin.is_plugin_get_allowed(path), path)
         for path in ("/dashboard", "/ui", "/api/external/keys",
                      "/api/external/call-records", "/codearts/accounts",
@@ -35,7 +35,7 @@ class SchlenPluginModeTests(unittest.TestCase):
 
     def test_plugin_post_paths(self):
         for path in ("/v1/chat/completions", "/v1/responses", "/v1/messages",
-                     "/v1/accounts/authorize", "/mcp"):
+                     "/v1/accounts/authorize", "/mcp", "/schlen/login/start", "/schlen/login/cancel"):
             self.assertTrue(plugin.is_plugin_post_allowed(path), path)
         for path in ("/settings/data-backup/import", "/api/external/keys",
                      "/codearts/accounts", "/panel/password"):

@@ -25842,9 +25842,27 @@ class Handler(BaseHTTPRequestHandler):
         if header:
             return header
         try:
-            return parse_qs(urlparse(self.path).query).get("realm", [None])[0]
+            query_realm = parse_qs(urlparse(self.path).query).get("realm", [None])[0]
+            if query_realm:
+                return query_realm
         except Exception:
-            return None
+            pass
+        if wb_schlen_plugin.plugin_mode_enabled():
+            try:
+                realms = []
+                for view in account_views():
+                    realm_value = str(view.get("realm") or "").strip().lower()
+                    if view.get("enabled") and realm_value and realm_value not in realms:
+                        realms.append(realm_value)
+                if "cn" in realms and "intl" not in realms:
+                    return "cn"
+                if "intl" in realms and "cn" not in realms:
+                    return "intl"
+                if "cn" in realms:
+                    return "cn"
+            except Exception:
+                pass
+        return None
     def _authorized(self):
         if self._key_ok():
             return True
@@ -26041,6 +26059,19 @@ class Handler(BaseHTTPRequestHandler):
                 return wb_schlen_plugin.send_panel(self)
             if path == "/schlen/status":
                 return wb_schlen_plugin.send_status(self)
+            if path == "/schlen/accounts":
+                try:
+                    return self._json(200, {"accounts": account_views()})
+                except Exception as exc:
+                    return self._error(500, "account list failed: %s" % str(exc)[:200], "api_error")
+            if path == "/schlen/login/poll":
+                state = (query.get("state") or [""])[0]
+                if POOL is None:
+                    return self._error(503, "account pool unavailable", "api_error")
+                try:
+                    return self._json(200, POOL.poll_login(state))
+                except Exception as exc:
+                    return self._error(500, "login poll failed: %s" % str(exc)[:200], "api_error")
             if not wb_schlen_plugin.is_plugin_get_allowed(path):
                 return self._error(
                     404, "management routes are disabled in Schlen plugin mode",
@@ -33740,10 +33771,37 @@ class Handler(BaseHTTPRequestHandler):
         if not self._apply_pinned_route():
             return
         path = self.path.split("?")[0]
-        if wb_schlen_plugin.plugin_mode_enabled() and not wb_schlen_plugin.is_plugin_post_allowed(path):
-            return self._error(
-                404, "management routes are disabled in Schlen plugin mode",
-                "not_found")
+        if wb_schlen_plugin.plugin_mode_enabled():
+            if not wb_schlen_plugin.is_plugin_post_allowed(path):
+                return self._error(
+                    404, "management routes are disabled in Schlen plugin mode",
+                    "not_found")
+            if path == "/schlen/login/start":
+                payload = self._payload_or_error()
+                if payload is None:
+                    return
+                realm = (payload.get("realm") or CURRENT_REALM or "intl").strip().lower()
+                if realm not in ("intl", "cn"):
+                    realm = "intl"
+                if POOL is None:
+                    return self._error(503, "account pool unavailable", "api_error")
+                try:
+                    started = POOL.start_login(realm=realm, platform="CLI", proxy_slot=None)
+                except Exception as exc:
+                    log("schlen plugin login start failed: %s" % str(exc)[:240], level="WARN")
+                    return self._error(502, "could not start login: %s" % str(exc)[:240], "api_error")
+                return self._json(200, {
+                    "state": started.get("state"),
+                    "authUrl": started.get("authUrl"),
+                    "realm": started.get("realm"),
+                    "platform": started.get("platform"),
+                })
+            if path == "/schlen/login/cancel":
+                payload = self._payload_or_error() or {}
+                state = payload.get("state") or ""
+                if POOL is None:
+                    return self._error(503, "account pool unavailable", "api_error")
+                return self._json(200, {"cancelled": POOL.cancel_login(state)})
         if path in ("/settings/data-backup/import", "/settings/data-backup/confirm",
                     "/settings/data-backup/cancel"):
             return self._data_backup(path.rsplit("/", 1)[1])

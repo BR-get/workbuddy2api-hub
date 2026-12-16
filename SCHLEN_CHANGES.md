@@ -31,6 +31,13 @@
 
 - Added `provider` block to `schlen-plugin.json` and `wb_schlen_plugin.py` manifest: id `wb-proxy`, base URL `http://127.0.0.1:${PORT}/v1`, env `WB_PROXY_API_KEY`, default model `deepseek-v4.1-flash`, models `deepseek-v4.1-flash`/`deepseek-v4.1-flash-sg`, apiKeyRef `provider:wb-proxy`.
 
+## Minimal cn OAuth login (2026-12-17)
+
+- Plugin-mode endpoints added without restoring the legacy dashboard/password: `POST /schlen/login/start`, `GET /schlen/login/poll`, `POST /schlen/login/cancel`, `GET /schlen/accounts`.
+- `/manage` now includes a minimal cn/intl OAuth login card (defaults to cn), resumes polling via localStorage, and shows only masked account summaries.
+- In plugin mode, when no realm is explicitly supplied and only one realm has enabled accounts (cn in this test), `/v1/*` requests automatically select that realm.
+- Verified on device 519dbac8: cn account logged in (masked nickname `181****7879`, realm cn, domain www.codebuddy.cn), account persisted in plugin `accounts/`, `/v1/chat/completions` default realm returned `OK`, log confirmed `prompt hook: client=chat ... rules=grok_to_assit_system`.
+
 ## Not yet done
 
 - Dashboard editor for hook rules (intentionally omitted in plugin mode; managed from ST WebView page in future).

@@ -36,6 +36,21 @@
   </div>
 
   <div class="card">
+    <div class="muted">WorkBuddy 账号登录（OAuth）</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <select id="loginRealm" style="background:#12141c;color:#e6edf3;border:1px solid #2d333b;border-radius:8px;padding:6px">
+        <option value="cn" selected>国内版 cn</option>
+        <option value="intl">国际版 intl</option>
+      </select>
+      <button onclick="startLogin()">开始登录</button>
+      <button onclick="loadAccounts()">刷新账号</button>
+    </div>
+    <div id="loginMsg" class="muted" style="margin-top:8px">尚未开始登录</div>
+    <a id="authLink" target="_top" style="display:none;margin-top:8px;color:#7cc4ff;font-weight:600">打开 WorkBuddy 授权页面</a>
+    <pre id="accountsJson">账号：-</pre>
+  </div>
+
+  <div class="card">
     <div class="muted">/health 摘要</div>
     <pre id="healthJson">-</pre>
   </div>
@@ -65,7 +80,84 @@ async function refresh() {
     document.getElementById('health').className = 'warn';
   }
 }
+
+let loginTimer = null;
+
+async function loadAccounts() {
+  try {
+    const j = await fetch('/schlen/accounts', {cache: 'no-store'}).then(r => r.json());
+    const list = j.accounts || j.data || [];
+    document.getElementById('accountsJson').textContent = '账号数量: ' + list.length + '\n' + JSON.stringify(list, null, 2);
+  } catch (e) {
+    document.getElementById('accountsJson').textContent = '账号读取失败';
+  }
+}
+
+async function startLogin() {
+  const realm = document.getElementById('loginRealm').value || 'intl';
+  const msg = document.getElementById('loginMsg');
+  msg.textContent = '正在创建登录会话…';
+  try {
+    const r = await fetch('/schlen/login/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({realm})
+    });
+    const j = await r.json();
+    if (!r.ok || !j.state || !j.authUrl) {
+      msg.textContent = '启动失败：' + (j.error && (j.error.message || j.error) || ('HTTP ' + r.status));
+      return;
+    }
+    localStorage.setItem('wbLoginState', j.state);
+    localStorage.setItem('wbLoginRealm', realm);
+    const link = document.getElementById('authLink');
+    link.href = j.authUrl;
+    link.style.display = 'inline-block';
+    link.textContent = '打开 WorkBuddy 授权页面（' + realm + '）';
+    msg.textContent = '请点击授权链接完成登录，完成后返回此页会自动检测';
+    pollLogin(j.state);
+  } catch (e) {
+    msg.textContent = '启动失败：' + e;
+  }
+}
+
+function pollLogin(state) {
+  if (loginTimer) clearInterval(loginTimer);
+  const msg = document.getElementById('loginMsg');
+  loginTimer = setInterval(async () => {
+    try {
+      const j = await fetch('/schlen/login/poll?state=' + encodeURIComponent(state), {cache: 'no-store'}).then(r => r.json());
+      if (j.status === 'ok') {
+        msg.textContent = '登录成功：' + ((j.account && (j.account.nickname || j.account.uid)) || '已入库');
+        localStorage.removeItem('wbLoginState');
+        document.getElementById('authLink').style.display = 'none';
+        clearInterval(loginTimer);
+        loadAccounts();
+        refresh();
+      } else if (j.status === 'pending') {
+        msg.textContent = '等待授权：' + (j.message || 'pending');
+      } else if (j.status === 'expired' || j.status === 'unknown' || j.status === 'error') {
+        msg.textContent = j.status + '：' + (j.message || '');
+        localStorage.removeItem('wbLoginState');
+        clearInterval(loginTimer);
+      }
+    } catch (e) {
+      msg.textContent = '轮询失败';
+    }
+  }, 2000);
+}
+
+function resumeLogin() {
+  const state = localStorage.getItem('wbLoginState');
+  if (state) {
+    document.getElementById('loginMsg').textContent = '检测到未完成登录，继续等待授权…';
+    pollLogin(state);
+  }
+}
+
 refresh();
+loadAccounts();
+resumeLogin();
 setInterval(refresh, 5000);
 </script>
 </body>
