@@ -123,6 +123,7 @@ import wb_model_fallback
 import wb_stats_alias
 import wb_prompt
 import wb_prompt_hook
+import wb_schlen_plugin
 import wb_rescue
 import wb_modelsdev
 import wb_probes
@@ -26035,6 +26036,15 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
+        if wb_schlen_plugin.plugin_mode_enabled():
+            if path in ("/manage", "/"):
+                return wb_schlen_plugin.send_panel(self)
+            if path == "/schlen/status":
+                return wb_schlen_plugin.send_status(self)
+            if not wb_schlen_plugin.is_plugin_get_allowed(path):
+                return self._error(
+                    404, "management routes are disabled in Schlen plugin mode",
+                    "not_found")
         if path == "/v1/accounts":
             return self._get_external_accounts(query)
         if path.startswith("/v1/accounts/authorize/"):
@@ -33730,6 +33740,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._apply_pinned_route():
             return
         path = self.path.split("?")[0]
+        if wb_schlen_plugin.plugin_mode_enabled() and not wb_schlen_plugin.is_plugin_post_allowed(path):
+            return self._error(
+                404, "management routes are disabled in Schlen plugin mode",
+                "not_found")
         if path in ("/settings/data-backup/import", "/settings/data-backup/confirm",
                     "/settings/data-backup/cancel"):
             return self._data_backup(path.rsplit("/", 1)[1])

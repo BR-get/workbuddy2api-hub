@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "top.schlen.plugin.wbproxy",
+  "name": "wb-proxy",
+  "version": "2.6.1-schlen.1",
+  "kind": "linux-service",
+  "description": "WorkBuddy2API-Hub minimal Schlen plugin (OpenAI-compatible gateway + prompt hook)",
+  "license": "MIT",
+  "source": "https://github.com/BR-get/workbuddy2api-hub",
+  "capabilities": ["network", "provider-registry", "instance-network"],
+  "runtime": {
+    "type": "python",
+    "entry": "wb_proxy.py",
+    "args": ["--port", "${PORT}"],
+    "defaultPort": 8788,
+    "healthPath": "/health",
+    "env": {"SCHLEN_PLUGIN_MODE": "1"}
+  },
+  "management": {
+    "type": "webview",
+    "path": "/manage",
+    "port": 8788,
+    "public": false
+  },
+  "promptHook": {"defaultProfile": "workbuddy_identity_default"}
+}

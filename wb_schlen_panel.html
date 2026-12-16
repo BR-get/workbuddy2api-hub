@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wb-proxy · Schlen Plugin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 16px; background: #12141c; color: #e6edf3; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: #7cc4ff; }
+  .muted { color: #8b949e; font-size: 12px; }
+  .card { background: #1b1f2a; border: 1px solid #2d333b; border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #2d333b; }
+  .row:last-child { border-bottom: 0; }
+  .ok { color: #7ee787; }
+  .warn { color: #f0b72f; }
+  button { background: #23324a; color: #cfe3ff; border: 1px solid #35527a; border-radius: 8px; padding: 6px 10px; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 8px 0 0; color: #a8b3c7; }
+</style>
+</head>
+<body>
+  <h1>wb-proxy</h1>
+  <div class="muted">Schlen Plugin 管理面板（轻量 WebView 模式 · 无面板密码）</div>
+
+  <div class="card">
+    <div class="row"><span>插件 ID</span><span id="pluginId">-</span></div>
+    <div class="row"><span>版本</span><span id="version">-</span></div>
+    <div class="row"><span>模式</span><span id="mode">-</span></div>
+    <div class="row"><span>Gateway 健康</span><span id="health" class="warn">检查中…</span></div>
+    <div class="row"><span>管理入口</span><span>/manage</span></div>
+  </div>
+
+  <div class="card">
+    <button onclick="refresh()">刷新状态</button>
+    <div class="muted" style="margin-top:8px">推理端点保持 OpenAI 兼容：<code>/v1/chat/completions</code>、<code>/v1/responses</code>、<code>/v1/messages</code>。凭据只保存在插件私有 <code>accounts/</code>，此页面不会读取或显示凭据。</div>
+  </div>
+
+  <div class="card">
+    <div class="muted">/health 摘要</div>
+    <pre id="healthJson">-</pre>
+  </div>
+
+<script>
+async function refresh() {
+  try {
+    const s = await fetch('/schlen/status', {cache: 'no-store'}).then(r => r.json());
+    document.getElementById('pluginId').textContent = s.plugin.id;
+    document.getElementById('version').textContent = s.plugin.version;
+    document.getElementById('mode').textContent = s.mode;
+  } catch (e) {
+    document.getElementById('mode').textContent = 'status error';
+  }
+  try {
+    const h = await fetch('/health', {cache: 'no-store'});
+    const htext = await h.text();
+    document.getElementById('health').textContent = h.ok ? '正常' : ('HTTP ' + h.status);
+    document.getElementById('health').className = h.ok ? 'ok' : 'warn';
+    try {
+      document.getElementById('healthJson').textContent = JSON.stringify(JSON.parse(htext), null, 2);
+    } catch (_) {
+      document.getElementById('healthJson').textContent = htext;
+    }
+  } catch (e) {
+    document.getElementById('health').textContent = '连接失败';
+    document.getElementById('health').className = 'warn';
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
