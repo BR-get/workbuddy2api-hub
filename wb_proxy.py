@@ -122,6 +122,7 @@ import wb_identity
 import wb_model_fallback
 import wb_stats_alias
 import wb_prompt
+import wb_prompt_hook
 import wb_rescue
 import wb_modelsdev
 import wb_probes
@@ -18476,6 +18477,62 @@ def apply_prompt_mode(messages):
     return messages
 
 
+
+
+def apply_prompt_hooks_to_chat(handler, chat_req, client_type):
+    """Apply Schlen prompt hook rules to normalized chat messages.
+
+    Runs after protocol conversion/build_upstream_body and before upstream
+    forwarding. Audit logs contain only rule ids/roles/counts, never prompt text.
+    """
+    if not isinstance(chat_req, dict):
+        return chat_req
+    try:
+        messages = chat_req.get("messages") or []
+        headers = getattr(handler, "headers", None)
+        source_instance = None
+        if headers is not None:
+            for name in ("X-Schlen-Instance", "X-Source-Instance", "X-WB-Instance"):
+                value = headers.get(name)
+                if value:
+                    source_instance = str(value).strip()
+                    break
+        try:
+            realm = handler._request_realm()
+        except Exception:
+            realm = None
+        try:
+            key_id = handler._key_id()
+        except Exception:
+            key_id = None
+        original_model = getattr(handler, "_client_model", None) or chat_req.get("model")
+        result = wb_prompt_hook.apply(
+            messages,
+            prompt_mode_config(),
+            wb_prompt_hook.PromptHookContext(
+                key_id=key_id,
+                client_type=client_type,
+                source_instance=source_instance,
+                realm=realm,
+                original_model=original_model,
+            ),
+        )
+        if result.matches:
+            log("prompt hook: client=%s key=%s source=%s rules=%s" % (
+                client_type,
+                key_label(key_id) or "-",
+                source_instance or "-",
+                ",".join(m.rule_id for m in result.matches),
+            ), level="INFO")
+        if result.messages != messages:
+            updated = dict(chat_req)
+            updated["messages"] = result.messages
+            return updated
+    except Exception as exc:
+        log("prompt hook failed: %s" % exc, level="WARN")
+    return chat_req
+
+
 MIN_BUDGET_BY_EFFORT = {
     "minimal": 4096,
     "low": 4096,
@@ -33051,6 +33108,7 @@ class Handler(BaseHTTPRequestHandler):
         all_tools.extend(additional_tools_from_input(payload))
         custom_names = custom_tool_names(all_tools)
         chat_req = responses_to_chat(payload, compaction=compaction)
+        chat_req = apply_prompt_hooks_to_chat(self, chat_req, "responses")
         if req_realm not in ("codearts", "raccoon"):
             _normalize_client_effort(self, chat_req)
         ns_map = chat_req.pop("_namespace_map", None)
@@ -33446,6 +33504,7 @@ class Handler(BaseHTTPRequestHandler):
                 level="WARN", tag="webgateway")
         try:
             chat_req = messages_to_chat(payload)
+            chat_req = apply_prompt_hooks_to_chat(self, chat_req, "messages")
         except ValueError as exc:
             return self._anthropic_error(400, str(exc), "invalid_request_error")
         if req_realm not in ("codearts", "raccoon"):
@@ -34146,6 +34205,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_raccoon_chat(payload, session_key, req_realm)
         _normalize_client_effort(self, payload)
         forwarded = build_upstream_body(payload)
+        forwarded = apply_prompt_hooks_to_chat(self, forwarded, "chat")
         given = client_effort_of(payload) or payload.get("reasoning") \
             or payload.get("thinking") or payload.get("enable_thinking")
         log(
