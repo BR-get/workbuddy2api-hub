@@ -30,13 +30,13 @@ def login(page, url):
     page.goto(url + "/?tab=settings&group=kernel", wait_until="domcontentloaded")
     page.evaluate("""() => {
       const m = document.title; void m;
-      try { localStorage.setItem('wb-go-core-notice:2.7.4', '1'); } catch {}
+      try { localStorage.setItem('wb-go-maintenance-notice', 'always'); } catch {}
     }""")
     page.fill("#panelPwdInput", "admin")
     page.locator("button:has-text('进入面板')").click()
     page.wait_for_function("PANEL_READY")
     page.evaluate("""() => {
-      try { localStorage.setItem('wb-go-core-notice:2.7.4', '1'); } catch {}
+      try { localStorage.setItem('wb-go-maintenance-notice', 'always'); } catch {}
       const d = document.getElementById('goCoreNoticeDialog');
       if (d && d.open) d.close();
     }""")

@@ -472,7 +472,7 @@
     failed:['升级未完成','升級未完成','Upgrade failed'],
     sqlite:['沿用当前 SQLite 账本，无需转换。','沿用目前的 SQLite 帳本，無需轉換。','Keep the current SQLite ledger without conversion.'],
     jsonl:['先备份历史记录，再将 JSONL 转为 SQLite。','先備份歷史紀錄，再將 JSONL 轉為 SQLite。','Back up the history, then convert JSONL to SQLite.'],
-    notice:['开始后将等待现有请求结束，服务会短暂中断。恢复后请重新登录。注意：当前 Go 核心仍存在已知 Bug，后续 Go 维护已迁移至独立仓库 workbuddy2api-hub-go。','開始後會等待現有請求結束，服務會短暫中斷。恢復後請重新登入。注意：目前 Go 核心仍存在已知 Bug，後續 Go 維護已遷移至獨立倉庫 workbuddy2api-hub-go。','Active requests will finish before a brief interruption. Sign in again when service resumes. Note: the Go core still has known bugs, and future Go maintenance has moved to workbuddy2api-hub-go.'],
+    notice:['切换时会等待在途请求结束，服务将短暂中断。恢复后请重新登录。本项目保留 Go 内核，后续 Go 修复与更新由 WorkBuddy2API-Hub-go 提供。','切換時會等待進行中的請求結束，服務將短暫中斷。恢復後請重新登入。本專案保留 Go 核心，後續 Go 修復與更新由 WorkBuddy2API-Hub-go 提供。','Active requests will finish before a brief interruption. Sign in again when service resumes. This project retains Go. Future Go fixes and updates are available in WorkBuddy2API-Hub-go.'],
     report:['升级报告','升級報告','Upgrade report'],
     accounts:['账号数','帳號數','Accounts'],requests:['历史请求','歷史請求','Historical requests'],credit:['积分','點數','Credits'],
     backup:['备份文件','備份檔案','Backup file'],
@@ -639,8 +639,6 @@
   render();
 })();
 
-// One-time startup notice reminding operators that the bundled Go core still has
-// known bugs and offering an immediate path back to Python or over to workbuddy2api-hub-go.
 (function installGoCoreNotice(){
   const dialog = document.getElementById('goCoreNoticeDialog');
   if(!dialog?.showModal || typeof MutationObserver !== 'function') return;
@@ -660,38 +658,33 @@
 
   const REPO_GO_URL = 'https://github.com/niyouqianma/workbuddy2api-hub-go';
   const copy = {
-    badge: ['版本提醒 · Go 核心', '版本提醒 · Go 核心', 'Version notice · Go core'],
-    title: [
-      'Go 核心仍存在已知 Bug，建议选择后续内核路线',
-      'Go 核心仍存在已知 Bug，建議選擇後續核心路線',
-      'The Go core still has known bugs — choose your next step'
-    ],
+    badge: ['维护通知', '維護通知', 'Maintenance notice'],
+    title: ['Go 内核更新已移至独立项目', 'Go 核心更新已移至獨立專案', 'Go updates have moved to a separate project'],
     desc: [
-      '原仓库 workbuddy2api-hub 中的 Go 内核目前仍存在稳定性问题，后续 Go 新版本维护已迁移至独立仓库 workbuddy2api-hub-go；原仓库将继续回归纯 Python 稳定路线。你可以在下方直接切回 Python（保留当前 SQLite 账本与用量），或前往新仓库迁移到 Go 独立版本。',
-      '原倉庫 workbuddy2api-hub 中的 Go 核心目前仍存在穩定性問題，後續 Go 新版本維護已遷移至獨立倉庫 workbuddy2api-hub-go；原倉庫將繼續回歸純 Python 穩定路線。你可以在下方直接切回 Python（保留目前 SQLite 帳本與用量），或前往新倉庫遷移到 Go 獨立版本。',
-      'The Go core in workbuddy2api-hub still has known stability issues, and ongoing Go development has moved to the dedicated workbuddy2api-hub-go repository while this repo returns to the stable Python line. You can switch back to Python below (keeping your current SQLite ledger) or migrate to the Go repository.'
+      '本项目保留当前 Go 内核，今后只维护 Python 内核。Go 内核的修复和新功能将由 WorkBuddy2API-Hub-go 提供。',
+      '本專案保留目前的 Go 核心，今後只維護 Python 核心。Go 核心的修復和新功能將由 WorkBuddy2API-Hub-go 提供。',
+      'This project keeps the bundled Go engine and will maintain only the Python engine. WorkBuddy2API-Hub-go will provide future Go fixes and features.'
     ],
-    curGo: ['当前运行内核：Go 原生', '目前執行核心：Go 原生', 'Current engine: Go native'],
-    curPy: ['当前运行内核：Python 经典', '目前執行核心：Python 經典', 'Current engine: Python classic'],
+    curGo: ['当前正在使用 Go 内核', '目前正在使用 Go 核心', 'You are using Go'],
     detailGoSwitchable: [
-      '支持面板一键切换回 Python；切换过程中会在短时间内排空在途请求并沿用当前账本。',
-      '支援面板一鍵切換回 Python；切換過程中會短時間排空在途請求並沿用目前帳本。',
-      'One-click rollback to Python is available here; active requests will drain cleanly and your current ledger is kept.'
+      '使用正常可以继续使用 Go。遇到请求失败或兼容问题时，可以切换到 Python。切换后沿用现有账号、配置和 SQLite 用量账本。',
+      '使用正常可以繼續使用 Go。遇到請求失敗或相容性問題時，可以切換到 Python。切換後沿用現有帳號、設定和 SQLite 用量帳本。',
+      'Keep using Go if it works for you. If requests fail or you encounter compatibility issues, switch to Python. Both engines share your accounts, settings and SQLite usage ledger.'
     ],
     detailGoLocked: [
-      '当前以环境变量或容器参数锁定为 Go；如需切回，请设置 WB_GATEWAY_ENGINE=python 后重启或重建容器。',
-      '目前由環境變數或容器參數鎖定為 Go；如需切回，請設定 WB_GATEWAY_ENGINE=python 後重啟或重建容器。',
-      'Go is currently pinned by environment or launch flags. Set WB_GATEWAY_ENGINE=python and restart or recreate the container to switch back.'
+      '当前启动方式不支持面板切换。遇到问题时，可在启动器中选择 Python。Docker 用户请设置 WB_GATEWAY_ENGINE=python 并重建容器，保留原数据挂载。',
+      '目前的啟動方式不支援面板切換。遇到問題時，可在啟動器中選擇 Python。Docker 使用者請設定 WB_GATEWAY_ENGINE=python 並重建容器，保留原資料掛載。',
+      'Panel switching is unavailable. Select Python in your launcher. For Docker, set WB_GATEWAY_ENGINE=python and recreate the container with the same data mounts.'
     ],
-    detailPy: [
-      '当前已运行在稳定的 Python 内核；如需继续追踪 Go 独立内核，可前往新仓库 workbuddy2api-hub-go。',
-      '目前已執行於穩定的 Python 核心；如需繼續追蹤 Go 獨立核心，可前往新倉庫 workbuddy2api-hub-go。',
-      'You are already running the stable Python engine. To follow the standalone Go core, migrate to workbuddy2api-hub-go.'
+    dismiss: ['继续使用 Go', '繼續使用 Go', 'Keep using Go'],
+    migrate: ['查看 Go 独立项目 ↗', '查看 Go 獨立專案 ↗', 'View Go project ↗'],
+    toPython: ['切换到 Python', '切換到 Python', 'Switch to Python'],
+    optOut: ['在此浏览器中不再提醒', '在此瀏覽器中不再提醒', 'Do not remind me again in this browser'],
+    confirm: [
+      '确定切换到 Python 吗？网关将等待当前请求结束并短暂重启，请先保存其他更改。切换后请重新登录。',
+      '確定切換到 Python 嗎？閘道將等待目前請求結束並短暫重新啟動，請先儲存其他變更。切換後請重新登入。',
+      'Switch to Python? Save your changes first. The gateway will finish active requests and restart briefly. Sign in again afterward.'
     ],
-    dismiss: ['暂不处理，不再提示', '暫不處理，不再提示', 'Dismiss, do not show again'],
-    migrate: ['前往迁移至 Go 仓库', '前往遷移至 Go 倉庫', 'Migrate to workbuddy2api-hub-go'],
-    toPython: ['切换回 Python 内核', '切換回 Python 核心', 'Switch back to Python'],
-    stayPython: ['继续使用 Python', '繼續使用 Python', 'Keep using Python'],
     switching: [
       '正在排空请求并自动切回 Python，页面将在数秒后刷新，请重新登录…',
       '正在排空請求並自動切回 Python，頁面將在數秒後重新整理，請重新登入…',
@@ -701,11 +694,6 @@
       '已保存下次启动使用 Python，请手动重启容器或启动器生效。',
       '已儲存下次啟動使用 Python，請手動重啟容器或啟動器生效。',
       'Saved Python for next startup. Restart your container or launcher to apply.'
-    ],
-    lockedHint: [
-      '当前启动方式未开放面板一键切回，请设置环境变量 WB_GATEWAY_ENGINE=python 后重启/重建容器，或前往「设置 → 网关内核」查看。',
-      '目前啟動方式未開放面板一鍵切回，請設定環境變數 WB_GATEWAY_ENGINE=python 後重啟/重建容器，或前往「設定 → 閘道核心」查看。',
-      'Panel rollback is locked by your startup configuration. Set WB_GATEWAY_ENGINE=python and restart/recreate the container, or check Settings -> Gateway engine.'
     ],
     switchFail: [
       '切换回 Python 未成功，请前往「设置 → 网关内核」重试或设置 WB_GATEWAY_ENGINE=python。',
@@ -725,25 +713,31 @@
     return lang === 'en' ? 2 : lang === 'zh-Hant' ? 1 : 0;
   };
   const t = k => copy[k][idx()];
-  const storageKey = ver => 'wb-go-core-notice:' + (ver || '2.7.4');
+  const storageKey = 'wb-go-maintenance-notice';
   function wasSeen(ver){
-    try { return localStorage.getItem(storageKey(ver)) === '1'; } catch { return false; }
+    try {
+      const seen = localStorage.getItem(storageKey);
+      return seen === 'always' || seen === ver;
+    } catch { return false; }
   }
   function markSeen(){
     if(!state) return;
-    try { localStorage.setItem(storageKey(state.version), '1'); } catch {}
+    const seen = el('gcnOptOut').checked ? 'always' : state.version;
+    try { localStorage.setItem(storageKey, seen); } catch {}
   }
   function render(){
     if(!state) return;
-    const isGo = state.isGo;
     badge.textContent = t('badge');
     title.textContent = t('title');
     desc.textContent = t('desc');
-    current.textContent = t(isGo ? 'curGo' : 'curPy');
-    detail.textContent = t(isGo ? (state.switchable ? 'detailGoSwitchable' : 'detailGoLocked') : 'detailPy');
+    current.textContent = t('curGo');
+    detail.textContent = t(state.switchable ? 'detailGoSwitchable' : 'detailGoLocked');
+    el('gcnOptOutLabel').textContent = t('optOut');
+    el('gcnOptOut').disabled = busy;
     btnDismiss.textContent = t('dismiss');
     btnMigrate.textContent = t('migrate');
-    btnPython.textContent = t(isGo ? 'toPython' : 'stayPython');
+    btnPython.textContent = t('toPython');
+    btnPython.hidden = !state.switchable;
     btnDismiss.disabled = busy;
     btnMigrate.disabled = busy;
     btnPython.disabled = busy;
@@ -770,18 +764,7 @@
     if(dialog.open) dialog.close();
   };
   btnPython.onclick = async () => {
-    if(busy || !state) return;
-    if(!state.isGo){
-      closeAndRemember();
-      return;
-    }
-    if(!state.switchable){
-      markSeen();
-      errorKey = 'lockedHint';
-      statusKey = '';
-      render();
-      return;
-    }
+    if(busy || !state?.switchable || !confirm(t('confirm'))) return;
     busy = true;
     errorKey = '';
     statusKey = '';
@@ -810,13 +793,12 @@
   new MutationObserver(render).observe(document.documentElement, {attributes: true, attributeFilter: ['data-lang']});
   window.goCoreNotice = {
     maybeOpen(settings, initial){
-      if(!initial || promptedThisSession) return;
+      if(!initial || promptedThisSession || settings?.gateway_runtime_engine !== 'go' || settings.gateway_wizard) return;
       const version = String(settings?.version || '2.7.4');
       if(wasSeen(version) || document.querySelector('dialog[open]')) return;
       promptedThisSession = true;
       state = {
         version,
-        isGo: settings?.gateway_runtime_engine === 'go',
         switchable: settings?.gateway_upgrade_switchable === true
       };
       statusKey = '';

@@ -2651,6 +2651,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "未提供的指标显示为 —。": "Unavailable metrics are shown as —.",
     "Go 原生": "Go native",
     "Go 原生 · 实验性": "Go native · Experimental",
+    "本项目持续维护 Python 内核，保留现有 Go 内核。Go 内核的后续修复与更新请查看": "This project maintains Python and keeps the current Go engine. For future Go fixes and updates, see",
     "沿用完整 Python 处理流程，默认模式。": "Default mode. Python handles all requests.",
     "Go 异常退出时自动切回 Python，不重放已发出的请求": "Switch to Python if Go exits unexpectedly. Sent requests are never replayed.",
     "仅保存": "Save only",
@@ -4947,6 +4948,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "未提供的指标显示为 —。": "未提供的指標顯示為 —。",
     "Go 原生": "Go 原生",
     "Go 原生 · 实验性": "Go 原生 · 實驗性",
+    "本项目持续维护 Python 内核，保留现有 Go 内核。Go 内核的后续修复与更新请查看": "本專案持續維護 Python 核心，保留現有 Go 核心。Go 核心的後續修復與更新請查看",
     "沿用完整 Python 处理流程，默认模式。": "沿用完整 Python 處理流程，預設模式。",
     "Go 异常退出时自动切回 Python，不重放已发出的请求": "Go 意外結束時自動切回 Python，不重送已發出的請求",
     "仅保存": "僅儲存",
@@ -10632,6 +10634,8 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
 #goCoreNoticeDialog .gcn-card span {color:var(--dim)}
 #goCoreNoticeDialog #gcnStatus {color:var(--accent);font-weight:500}
 #goCoreNoticeDialog #gcnError {color:var(--bad)}
+#goCoreNoticeDialog .gcn-opt {display:flex;align-items:center;gap:8px;margin-top:16px;color:var(--dim);font-size:13px;cursor:pointer}
+#goCoreNoticeDialog #gcnOptOut {width:16px;height:16px;margin:0;accent-color:var(--accent)}
 #goCoreNoticeDialog [hidden] {display:none!important}
 #goCoreNoticeDialog footer {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
 #goCoreNoticeDialog footer button {min-height:40px;white-space:normal}
@@ -10870,6 +10874,7 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
   </div>
   <p id="gcnStatus" role="status" hidden></p>
   <p id="gcnError" role="alert" hidden></p>
+  <label class="gcn-opt"><input type="checkbox" id="gcnOptOut"><span id="gcnOptOutLabel"></span></label>
   <footer>
     <button type="button" id="gcnDismiss"></button>
     <button type="button" id="gcnMigrateGo"></button>

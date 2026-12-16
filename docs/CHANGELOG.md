@@ -1,6 +1,7 @@
 ## v2.7.4
 
-- **Go 内核版本提示弹窗**：面板首次打开本版本时主动弹窗提示当前内置 Go 核心仍存在已知 Bug，可一键**切换回 Python 内核**（保留当前 SQLite 账本）或**前往迁移至独立 Go 仓库 `workbuddy2api-hub-go`**（每版本只提醒一次，不再打扰）；Go 升级向导亦同步追加说明。
+- 本项目继续维护 Python 内核，保留内置 Go。后续 Go 修复与更新由 [WorkBuddy2API-Hub-go](https://github.com/niyouqianma/workbuddy2api-hub-go) 提供。仅使用 Go 时显示维护通知，可继续使用、查看独立项目，或确认后切换到 Python。支持在当前浏览器中永久关闭提醒。
+- 使用统一启动器且未锁定内核时，Go 切换到 Python 会等待在途请求结束并自动重启。切回 Go 需保存选择并重启启动器或容器。两者共用账号、配置和 SQLite 账本。
 - **修复与增强合集（#133、#135、#137–#147）**：
   - 补全 `release/portable.txt` 中的 `web/go-policies.js`，并在发布清单单测中增加 `frontend/web/` 全量文件校验（#135）。
   - Go 网关 `/v1/responses` 兼容 `truncation: "auto"`（#133）并合入命名空间同名工具路由与 `sequential_cutoff` 处理（#141）。

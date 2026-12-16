@@ -51,6 +51,10 @@ This project is for protocol research and personal use only. Prefer the official
 
 ## Go 内核无法使用时，如何回退
 
+本项目保留内置 Go 内核，后续维护以 Python 为主。Go 内核的修复和新功能将由 [WorkBuddy2API-Hub-go](https://github.com/niyouqianma/workbuddy2api-hub-go) 提供。当前使用正常可以继续使用 Go，打开独立项目不会自动迁移数据。
+
+使用统一启动器且未锁定内核时，在「设置 → 网关内核」中可以来回切换。Go 切换到 Python 会等待在途请求结束并自动重启。Python 切回 Go 需保存选择后重启启动器或容器。切换沿用当前账号、配置和 SQLite 账本，建议操作前做一次全量备份。若有未决结算，请先核对账本。
+
 **如果升级后无法启动，或常用客户端在 Go 下反复报错，优先试用当前版本的 Python 内核。** 如果仍然无法使用，建议先退回 [**v2.6.1**](https://github.com/niyouqianma/workbuddy2api-hub/releases/tag/v2.6.1)。此前一直稳定使用 2.4 系列的用户，也可以选择 [**v2.4.1**](https://github.com/niyouqianma/workbuddy2api-hub/releases/tag/v2.4.1)。
 
 | 你的情况 | 推荐方案 | 用量数据如何处理 |
