@@ -28,18 +28,13 @@ def check_scroll(page):
 def login(page, url):
     page.set_default_timeout(12000)
     page.goto(url + "/?tab=settings&group=kernel", wait_until="domcontentloaded")
-    page.evaluate("""() => {
-      const m = document.title; void m;
-      try { localStorage.setItem('wb-go-maintenance-notice', 'always'); } catch {}
-    }""")
     page.fill("#panelPwdInput", "admin")
     page.locator("button:has-text('进入面板')").click()
     page.wait_for_function("PANEL_READY")
-    page.evaluate("""() => {
-      try { localStorage.setItem('wb-go-maintenance-notice', 'always'); } catch {}
-      const d = document.getElementById('goCoreNoticeDialog');
-      if (d && d.open) d.close();
-    }""")
+    page.wait_for_function("""() => document.querySelector('#goCoreNoticeDialog[open],#gatewayWizard[open]')
+        || localStorage.getItem('wb-engine-choice:maintenance-v3')""")
+    if page.locator('#goCoreNoticeDialog').is_visible():
+        page.locator('#goCoreNoticeDialog button:visible').filter(has_text='继续使用').click()
     page.locator("#kernelPanel").wait_for(state="visible")
 
 

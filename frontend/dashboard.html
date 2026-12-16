@@ -10634,14 +10634,12 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
 #goCoreNoticeDialog .gcn-card span {color:var(--dim)}
 #goCoreNoticeDialog #gcnStatus {color:var(--accent);font-weight:500}
 #goCoreNoticeDialog #gcnError {color:var(--bad)}
-#goCoreNoticeDialog .gcn-opt {display:flex;align-items:center;gap:8px;margin-top:16px;color:var(--dim);font-size:13px;cursor:pointer}
-#goCoreNoticeDialog #gcnOptOut {width:16px;height:16px;margin:0;accent-color:var(--accent)}
+#goCoreNoticeDialog #gcnProject {display:inline-block;margin-top:8px;color:var(--accent);font-size:13px}
 #goCoreNoticeDialog [hidden] {display:none!important}
 #goCoreNoticeDialog footer {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
 #goCoreNoticeDialog footer button {min-height:40px;white-space:normal}
-#goCoreNoticeDialog #gcnDismiss {background:transparent;color:var(--dim);box-shadow:none}
-#goCoreNoticeDialog #gcnMigrateGo {background:var(--panel2);color:var(--fg);border:1px solid var(--line);box-shadow:none}
-#goCoreNoticeDialog #gcnMigrateGo:hover,#goCoreNoticeDialog #gcnDismiss:hover {color:var(--accent);background:var(--panel2)}
+#goCoreNoticeDialog #gcnGo {background:var(--panel2);color:var(--fg);border:1px solid var(--line);box-shadow:none}
+#goCoreNoticeDialog #gcnGo:hover {color:var(--accent);background:var(--panel2)}
 @media(max-width:540px){#goCoreNoticeDialog footer{flex-direction:column-reverse}}
 <!--wb-panel:kernel.css-->
 <!--wb-panel:selftest.css-->
@@ -10874,11 +10872,11 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
   </div>
   <p id="gcnStatus" role="status" hidden></p>
   <p id="gcnError" role="alert" hidden></p>
-  <label class="gcn-opt"><input type="checkbox" id="gcnOptOut"><span id="gcnOptOutLabel"></span></label>
+  <a id="gcnProject" href="https://github.com/niyouqianma/workbuddy2api-hub-go" target="_blank" rel="noopener noreferrer"></a>
   <footer>
-    <button type="button" id="gcnDismiss"></button>
-    <button type="button" id="gcnMigrateGo"></button>
+    <button type="button" id="gcnGo"></button>
     <button type="button" id="gcnSwitchPython" class="primary"></button>
+    <button type="button" id="gcnAck" class="primary" hidden></button>
   </footer>
 </dialog>
 <dialog id="usageUpgrade" aria-labelledby="usageUpgradeTitle" aria-describedby="usageUpgradeDesc usageUpgradeBackup">
@@ -26022,11 +26020,11 @@ async function loadSettings(showToast, opts){
   try {
     const data = await getJSON('/settings');
     if(scheduleRevision === chatSchedule.revision) chatSchedule.load(data.chat_concurrency);
-    if(PANEL_READY) window.gatewayWizard?.configure(data.gateway_wizard === true, !!opts?.deferSecondary);
+    const wizardReady = PANEL_READY && window.gatewayWizard?.configure(data.gateway_wizard === true, !!opts?.deferSecondary);
     if(data.gateway_wizard !== true && opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){
       offerUsageUpgrade(data.usage_upgrade_bytes);
     }
-    if(PANEL_READY && data.gateway_wizard !== true) window.goCoreNotice?.maybeOpen(data, !!opts?.deferSecondary);
+    if(PANEL_READY) window.goCoreNotice?.schedule(data, wizardReady);
     applyOutboundTlsStatus(data.outbound_tls);
     const pwdState = document.getElementById('setPwdState');
     if(pwdState){

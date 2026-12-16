@@ -626,9 +626,10 @@
   });
   new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-lang']});
   window.gatewayWizard={
+    review(){return request('review');},
     configure(enabled,initial){
       review.hidden=!enabled || unavailable;
-      if(enabled && initial && !requested){requested=true;request();}
+      if(enabled && initial && !requested){requested=true;return request();}
     },
     reset(){
       if(state?.state==='running') return;
@@ -640,177 +641,141 @@
 })();
 
 (function installGoCoreNotice(){
+  const el = name => document.getElementById('gcn'+name);
   const dialog = document.getElementById('goCoreNoticeDialog');
-  if(!dialog?.showModal || typeof MutationObserver !== 'function') return;
-  const el = id => document.getElementById(id);
-  const badge = el('gcnBadge');
-  const title = el('gcnTitle');
-  const desc = el('gcnDesc');
-  const current = el('gcnCurrent');
-  const detail = el('gcnDetail');
-  const statusEl = el('gcnStatus');
-  const errEl = el('gcnError');
-  const btnDismiss = el('gcnDismiss');
-  const btnMigrate = el('gcnMigrateGo');
-  const btnPython = el('gcnSwitchPython');
-  if(!badge || !title || !desc || !current || !detail || !statusEl || !errEl ||
-     !btnDismiss || !btnMigrate || !btnPython) return;
-
-  const REPO_GO_URL = 'https://github.com/niyouqianma/workbuddy2api-hub-go';
+  if(!dialog?.showModal) return;
+  const python = el('SwitchPython'), go = el('Go'), ack = el('Ack');
   const copy = {
-    badge: ['维护通知', '維護通知', 'Maintenance notice'],
-    title: ['Go 内核更新已移至独立项目', 'Go 核心更新已移至獨立專案', 'Go updates have moved to a separate project'],
-    desc: [
-      '本项目保留当前 Go 内核，今后只维护 Python 内核。Go 内核的修复和新功能将由 WorkBuddy2API-Hub-go 提供。',
-      '本專案保留目前的 Go 核心，今後只維護 Python 核心。Go 核心的修復和新功能將由 WorkBuddy2API-Hub-go 提供。',
-      'This project keeps the bundled Go engine and will maintain only the Python engine. WorkBuddy2API-Hub-go will provide future Go fixes and features.'
+    badge:['内核维护变更','核心維護變更','Engine maintenance update'],
+    title:['请选择要使用的网关内核','請選擇要使用的閘道核心','Choose your gateway engine'],
+    desc:[
+      '本项目继续维护 Python 内核。内置 Go 内核可以继续使用，后续 Go 修复和新功能由 WorkBuddy2API-Hub-go 提供。如果 Go 出现请求失败或兼容问题，建议切换到 Python。',
+      '本專案繼續維護 Python 核心。內建 Go 核心可以繼續使用，後續 Go 修復與新功能由 WorkBuddy2API-Hub-go 提供。如果 Go 發生請求失敗或相容性問題，建議切換到 Python。',
+      'This project maintains Python. You can keep using the bundled Go engine. Future Go fixes and features are available in WorkBuddy2API-Hub-go. Choose Python if Go has compatibility issues.'
     ],
-    curGo: ['当前正在使用 Go 内核', '目前正在使用 Go 核心', 'You are using Go'],
-    detailGoSwitchable: [
-      '使用正常可以继续使用 Go。遇到请求失败或兼容问题时，可以切换到 Python。切换后沿用现有账号、配置和 SQLite 用量账本。',
-      '使用正常可以繼續使用 Go。遇到請求失敗或相容性問題時，可以切換到 Python。切換後沿用現有帳號、設定和 SQLite 用量帳本。',
-      'Keep using Go if it works for you. If requests fail or you encounter compatibility issues, switch to Python. Both engines share your accounts, settings and SQLite usage ledger.'
-    ],
-    detailGoLocked: [
-      '当前启动方式不支持面板切换。遇到问题时，可在启动器中选择 Python。Docker 用户请设置 WB_GATEWAY_ENGINE=python 并重建容器，保留原数据挂载。',
-      '目前的啟動方式不支援面板切換。遇到問題時，可在啟動器中選擇 Python。Docker 使用者請設定 WB_GATEWAY_ENGINE=python 並重建容器，保留原資料掛載。',
-      'Panel switching is unavailable. Select Python in your launcher. For Docker, set WB_GATEWAY_ENGINE=python and recreate the container with the same data mounts.'
-    ],
-    dismiss: ['继续使用 Go', '繼續使用 Go', 'Keep using Go'],
-    migrate: ['查看 Go 独立项目 ↗', '查看 Go 獨立專案 ↗', 'View Go project ↗'],
-    toPython: ['切换到 Python', '切換到 Python', 'Switch to Python'],
-    optOut: ['在此浏览器中不再提醒', '在此瀏覽器中不再提醒', 'Do not remind me again in this browser'],
-    confirm: [
-      '确定切换到 Python 吗？网关将等待当前请求结束并短暂重启，请先保存其他更改。切换后请重新登录。',
-      '確定切換到 Python 嗎？閘道將等待目前請求結束並短暫重新啟動，請先儲存其他變更。切換後請重新登入。',
-      'Switch to Python? Save your changes first. The gateway will finish active requests and restart briefly. Sign in again afterward.'
-    ],
-    switching: [
-      '正在排空请求并自动切回 Python，页面将在数秒后刷新，请重新登录…',
-      '正在排空請求並自動切回 Python，頁面將在數秒後重新整理，請重新登入…',
-      'Draining requests and switching back to Python. The page will reload in a few seconds; please sign in again…'
-    ],
-    restartNeeded: [
-      '已保存下次启动使用 Python，请手动重启容器或启动器生效。',
-      '已儲存下次啟動使用 Python，請手動重啟容器或啟動器生效。',
-      'Saved Python for next startup. Restart your container or launcher to apply.'
-    ],
-    switchFail: [
-      '切换回 Python 未成功，请前往「设置 → 网关内核」重试或设置 WB_GATEWAY_ENGINE=python。',
-      '切換回 Python 未成功，請前往「設定 → 閘道核心」重試或設定 WB_GATEWAY_ENGINE=python。',
-      'Failed to switch back to Python. Retry in Settings -> Gateway engine or set WB_GATEWAY_ENGINE=python.'
-    ]
+    project:['查看 Go 独立项目 ↗','查看 Go 獨立專案 ↗','View Go project ↗'],
+    currentGo:['当前使用 Go 原生内核','目前使用 Go 原生核心','Running Go native'],
+    currentPython:['当前使用 Python 经典内核','目前使用 Python 經典核心','Running Python classic'],
+    fromGo:['切换到 Python 时，网关会等待在途请求结束并重启。账号、配置和 SQLite 账本继续沿用。','切換到 Python 時，閘道會等待進行中的請求結束並重新啟動。帳號、設定與 SQLite 帳本繼續沿用。','Switching to Python drains active requests and restarts the gateway. Your accounts, settings and SQLite ledger are retained.'],
+    fromPython:['切换到 Go 需要兼容的 SQLite 账本。保存选择后，请手动重启启动器或容器。','切換到 Go 需要相容的 SQLite 帳本。儲存選擇後，請手動重新啟動啟動器或容器。','Go requires a compatible SQLite ledger. Restart the launcher or container after saving.'],
+    locked:['启动方式已锁定内核。可确认继续使用当前内核。Docker 用户如需切换，请移除 WB_GATEWAY_ENGINE 并保留原数据挂载重建容器。','啟動方式已鎖定核心。可確認繼續使用目前核心。Docker 使用者如需切換，請移除 WB_GATEWAY_ENGINE 並保留原資料掛載重建容器。','Your launcher controls the engine. Confirm the current engine to continue. For Docker, remove WB_GATEWAY_ENGINE and recreate the container with its existing data mounts to enable switching.'],
+    wizard:['如需使用 Go，请先在升级向导中检查数据并确认转换。','如需使用 Go，請先在升級精靈中檢查資料並確認轉換。','Review your data in the upgrade wizard before switching to Go.'],
+    review:['打开 Go 升级向导','開啟 Go 升級精靈','Review Go upgrade'],
+    keepGo:['继续使用 Go','繼續使用 Go','Keep using Go'],
+    keepPython:['继续使用 Python','繼續使用 Python','Keep using Python'],
+    toGo:['切换到 Go','切換到 Go','Switch to Go'],
+    toPython:['切换到 Python','切換到 Python','Switch to Python'],
+    confirmPython:['确定切换到 Python 吗？请先保存其他修改。网关将短暂重启，恢复后请重新登录。','確定切換到 Python 嗎？請先儲存其他修改。閘道將短暫重新啟動，恢復後請重新登入。','Switch to Python? Save other changes first. The gateway will restart and you will need to sign in again.'],
+    confirmGo:['确定下次启动使用 Go 吗？本项目的内置 Go 内核已停止维护。保存后请手动重启。','確定下次啟動使用 Go 嗎？本專案的內建 Go 核心已停止維護。儲存後請手動重新啟動。','Use Go on the next start? This project no longer maintains the bundled Go engine. Restart manually after saving.'],
+    switching:['正在等待请求结束并切换到 Python…','正在等待請求結束並切換到 Python…','Finishing active requests and switching to Python…'],
+    restart:['已保存选择。请手动重启启动器或容器使其生效。','已儲存選擇。請手動重新啟動啟動器或容器使其生效。','Choice saved. Restart your launcher or container to apply it.'],
+    failed:['无法保存选择。请检查账本及启动条件，或选择继续使用当前内核。','無法儲存選擇。請檢查帳本及啟動條件，或選擇繼續使用目前核心。','Unable to save. Check the ledger and startup requirements or keep the current engine.'],
+    ack:['我知道了','我知道了','Got it']
   };
-
-  let state = null;
-  let busy = false;
-  let statusKey = '';
-  let errorKey = '';
-  let promptedThisSession = false;
-
-  const idx = () => {
+  const t = key => {
     const lang = window.WB_I18N?.current();
-    return lang === 'en' ? 2 : lang === 'zh-Hant' ? 1 : 0;
+    return copy[key][lang==='en' ? 2 : lang==='zh-Hant' ? 1 : 0];
   };
-  const t = k => copy[k][idx()];
-  const storageKey = 'wb-go-maintenance-notice';
-  function wasSeen(ver){
-    try {
-      const seen = localStorage.getItem(storageKey);
-      return seen === 'always' || seen === ver;
-    } catch { return false; }
-  }
-  function markSeen(){
-    if(!state) return;
-    const seen = el('gcnOptOut').checked ? 'always' : state.version;
-    try { localStorage.setItem(storageKey, seen); } catch {}
-  }
+  const key = 'wb-engine-choice:maintenance-v3';
+  let state = null, completed = false;
   function render(){
     if(!state) return;
-    badge.textContent = t('badge');
-    title.textContent = t('title');
-    desc.textContent = t('desc');
-    current.textContent = t('curGo');
-    detail.textContent = t(state.switchable ? 'detailGoSwitchable' : 'detailGoLocked');
-    el('gcnOptOutLabel').textContent = t('optOut');
-    el('gcnOptOut').disabled = busy;
-    btnDismiss.textContent = t('dismiss');
-    btnMigrate.textContent = t('migrate');
-    btnPython.textContent = t('toPython');
-    btnPython.hidden = !state.switchable;
-    btnDismiss.disabled = busy;
-    btnMigrate.disabled = busy;
-    btnPython.disabled = busy;
-    statusEl.hidden = !statusKey;
-    statusEl.textContent = statusKey ? t(statusKey) : '';
-    errEl.hidden = !errorKey;
-    errEl.textContent = errorKey ? t(errorKey) : '';
+    const {isGo,locked,wizard,busy,status,error} = state;
+    el('Badge').textContent = t('badge');
+    el('Title').textContent = t('title');
+    el('Desc').textContent = t('desc');
+    el('Project').textContent = t('project');
+    el('Current').textContent = t(isGo ? 'currentGo' : 'currentPython');
+    el('Detail').textContent = t(locked ? 'locked' : wizard ? 'wizard' : isGo ? 'fromGo' : 'fromPython');
+    python.textContent = t(isGo ? 'toPython' : 'keepPython');
+    go.textContent = t(isGo ? 'keepGo' : wizard ? 'review' : 'toGo');
+    python.disabled = busy || (locked && isGo);
+    go.disabled = busy || (locked && !isGo);
+    python.hidden = go.hidden = status==='restart';
+    ack.hidden = status!=='restart';
+    ack.textContent = t('ack');
+    el('Status').hidden = !status;
+    el('Status').textContent = status ? t(status) : '';
+    el('Error').hidden = !error;
+    el('Error').textContent = error ? t('failed') : '';
   }
-  function closeAndRemember(){
-    if(busy) return;
-    markSeen();
-    if(dialog.open) dialog.close();
+  function show(){
+    if(!PANEL_READY || !state?.ready || completed || document.querySelector('dialog[open]')) return;
+    render();
+    dialog.showModal();
+    el('Title').focus();
   }
-
-  btnDismiss.onclick = closeAndRemember;
-  dialog.addEventListener('cancel', event => {
-    event.preventDefault();
-    closeAndRemember();
-  });
-  btnMigrate.onclick = () => {
-    if(busy) return;
-    markSeen();
-    try { window.open(REPO_GO_URL, '_blank', 'noopener,noreferrer'); } catch {}
-    if(dialog.open) dialog.close();
-  };
-  btnPython.onclick = async () => {
-    if(busy || !state?.switchable || !confirm(t('confirm'))) return;
-    busy = true;
-    errorKey = '';
-    statusKey = '';
+  function remember(engine){
+    completed = true;
+    try { localStorage.setItem(key, state.version + ':' + engine); } catch {}
+  }
+  async function choose(engine){
+    const current = state;
+    if(!current || current.busy || completed) return;
+    if(engine===current.engine){
+      remember(engine);
+      dialog.close();
+      return;
+    }
+    if(current.locked) return;
+    if(current.wizard){
+      current.ready = false;
+      dialog.close();
+      await window.gatewayWizard.review();
+      if(state===current){current.ready=true;show();}
+      return;
+    }
+    if(!confirm(t(current.isGo ? 'confirmPython' : 'confirmGo'))) return;
+    current.busy = true;
+    current.error = false;
     render();
     try {
-      const result = await postJSON('/settings/gateway/next-engine', {engine: 'python'});
-      if(result?.ok !== true) throw new Error('switch failed');
-      markSeen();
-      if(result.switching === true && result.restart_required === false){
-        statusKey = 'switching';
-        render();
-        setTimeout(() => { panelClearToken(); window.location.reload(); }, 5000);
-        return;
+      const result = await postJSON('/settings/gateway/next-engine',{engine});
+      if(state!==current) return;
+      if(!result?.ok || !(result.restart_required || result.switching)) throw Error();
+      remember(engine);
+      if(result.restart_required){
+        current.status = 'restart';
+      }else{
+        current.status = 'switching';
+        setTimeout(()=>{
+          if(state===current || !PANEL_READY){
+            panelClearToken();
+            window.location.reload();
+          }
+        },5000);
       }
-      statusKey = 'restartNeeded';
-      render();
-    } catch {
-      errorKey = 'switchFail';
-      render();
-    } finally {
-      if(statusKey !== 'switching') busy = false;
-      render();
+    }catch{
+      current.error = true;
+      current.busy = false;
     }
-  };
-
-  new MutationObserver(render).observe(document.documentElement, {attributes: true, attributeFilter: ['data-lang']});
+    if(state===current) render();
+  }
+  python.onclick=()=>choose('python');
+  go.onclick=()=>choose('go');
+  ack.onclick=()=>dialog.close();
+  dialog.addEventListener('cancel',event=>event.preventDefault());
+  document.addEventListener('close',show,true);
+  new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-lang']});
   window.goCoreNotice = {
-    maybeOpen(settings, initial){
-      if(!initial || promptedThisSession || settings?.gateway_runtime_engine !== 'go' || settings.gateway_wizard) return;
-      const version = String(settings?.version || '2.7.4');
-      if(wasSeen(version) || document.querySelector('dialog[open]')) return;
-      promptedThisSession = true;
-      state = {
-        version,
-        switchable: settings?.gateway_upgrade_switchable === true
+    async schedule(settings,wizardReady){
+      if(state || completed || !['go','python'].includes(settings.gateway_runtime_engine)) return;
+      const version = String(settings.version || '2.7.4');
+      try {
+        const saved = localStorage.getItem(key);
+        if(saved===version+':go' || saved===version+':python'){completed=true;return;}
+      } catch {}
+      const engine = settings.gateway_runtime_engine;
+      const current = state = {
+        engine,version,isGo:engine==='go',locked:settings.gateway_upgrade_switchable!==true,
+        wizard:engine==='python' && settings.gateway_wizard===true
       };
-      statusKey = '';
-      errorKey = '';
-      busy = false;
-      render();
-      dialog.showModal();
-      title.focus();
+      await wizardReady;
+      if(state===current){current.ready=true;show();}
     },
     reset(){
-      if(busy) return;
-      promptedThisSession = false;
+      state=null;
+      completed=false;
       if(dialog.open) dialog.close();
     }
   };

@@ -1,6 +1,7 @@
 ## v2.7.4
 
-- 本项目继续维护 Python 内核，保留内置 Go。后续 Go 修复与更新由 [WorkBuddy2API-Hub-go](https://github.com/niyouqianma/workbuddy2api-hub-go) 提供。仅使用 Go 时显示维护通知，可继续使用、查看独立项目，或确认后切换到 Python。支持在当前浏览器中永久关闭提醒。
+- Python 和 Go 用户首次进入面板时均须明确选择继续当前内核或确认切换。旧版的免提醒设置不再跳过选择。升级报告等窗口关闭后自动补弹。同一浏览器对本版本确认一次即可。锁定启动方式时允许确认当前内核，并提示如何解除锁定。
+- 本项目继续维护 Python 内核，保留内置 Go。后续 Go 修复与更新由 [WorkBuddy2API-Hub-go](https://github.com/niyouqianma/workbuddy2api-hub-go) 提供。
 - 使用统一启动器且未锁定内核时，Go 切换到 Python 会等待在途请求结束并自动重启。切回 Go 需保存选择并重启启动器或容器。两者共用账号、配置和 SQLite 账本。
 - **修复与增强合集（#133、#135、#137–#147）**：
   - 补全 `release/portable.txt` 中的 `web/go-policies.js`，并在发布清单单测中增加 `frontend/web/` 全量文件校验（#135）。
