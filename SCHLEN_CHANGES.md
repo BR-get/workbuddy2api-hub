@@ -56,3 +56,10 @@
 - Source-instance route table / per-instance profile enforcement beyond hook context filters.
 - Multi-instance gateway integration tests and login/upstream validation (requires user-provided WorkBuddy login test).
 - Snapshot encryption/masking for `accounts/`.
+
+## Route enforcement and encrypted snapshots (2026-12-17)
+
+- `wb_proxy.py`: route table resolution added to `_request_realm()` ahead of `X-Realm` header; `_route_model_error()` enforces `allowedModels` on chat, responses and messages routes using both the client-facing and resolved model name; prompt-hook context now carries the signed route's `allowUserPromptHook` flag.
+- `wb_prompt_hook.py`: `PromptHookContext.allow_user_prompt_hook` (default true) gates rules that target the `user` role; untrusted/default plugin routes keep user prompt rewriting disabled.
+- `wb_schlen_snapshot.py`: standard-library ChaCha20-Poly1305 (RFC 8439) + scrypt/PBKDF2 encrypted snapshot envelope (`schlen-snapshot-encrypted`), CLI `--encrypt` with `SCHLEN_SNAPSHOT_PASSWORD`; plugin `GET /schlen/snapshot?encrypted=1` returns it only when the env password is configured (otherwise 400).
+- Verified on device 519dbac8: signed instance route allowed (200 OK), unauthorized model rejected locally (400), spoofed signature falls back to restricted default (400), route realm wins over `X-Realm` (200 OK), encrypted snapshot roundtrip + wrong password/tamper rejection pass.

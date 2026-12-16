@@ -57,6 +57,9 @@ class PromptHookTests(unittest.TestCase):
         disabled_cfg = {"hooks": {"rules": [dict(user_rule, enabled=False)]}}
         out_disabled = hook.apply([{"role": "user", "content": "secret"}], disabled_cfg, ctx)
         self.assertEqual(out_disabled.messages[0]["content"], "secret")
+        denied_ctx = hook.PromptHookContext(source_instance="inst-a", allow_user_prompt_hook=False)
+        out_denied = hook.apply([{"role": "user", "content": "secret"}], default_cfg, denied_ctx)
+        self.assertEqual(out_denied.messages[0]["content"], "secret")
 
     def test_dry_run_and_content_parts(self):
         cfg = {"hooks": {"include_default": False, "rules": [

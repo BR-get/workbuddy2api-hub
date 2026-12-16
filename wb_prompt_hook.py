@@ -34,6 +34,7 @@ class PromptHookContext:
     source_instance: Optional[str] = None
     realm: Optional[str] = None
     original_model: Optional[str] = None
+    allow_user_prompt_hook: bool = True
 
 
 @dataclass
@@ -296,6 +297,8 @@ def apply(
         role = str(message.get("role") or "").lower()
         for rule in rules:
             if role not in rule.roles:
+                continue
+            if role == "user" and not ctx.allow_user_prompt_hook:
                 continue
             if not _rule_matches_context(rule, ctx):
                 continue

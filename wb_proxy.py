@@ -18508,12 +18508,14 @@ def apply_prompt_hooks_to_chat(handler, chat_req, client_type):
             key_id = handler._key_id()
         except Exception:
             key_id = None
+        allow_user_prompt_hook = True
         if wb_schlen_plugin.plugin_mode_enabled():
             try:
                 route_table = wb_schlen_routes.RouteTable.load()
                 if route_table.data.get("routes"):
                     route = route_table.resolve(dict(headers.items()) if headers is not None and hasattr(headers, "items") else {})
                     source_instance = route.instance_id if route.trusted else None
+                    allow_user_prompt_hook = bool(route.allow_user_prompt_hook)
             except Exception:
                 pass
         original_model = getattr(handler, "_client_model", None) or chat_req.get("model")
@@ -18526,6 +18528,7 @@ def apply_prompt_hooks_to_chat(handler, chat_req, client_type):
                 source_instance=source_instance,
                 realm=realm,
                 original_model=original_model,
+                allow_user_prompt_hook=allow_user_prompt_hook,
             ),
         )
         if result.matches:
@@ -25835,18 +25838,48 @@ class Handler(BaseHTTPRequestHandler):
                 "请在看板「设置」页修改这个 Key 的允许账号，或改用允许该账号的 Key。"
                 % ((entry or {}).get("name") or "未命名", account.uid))
 
+    def _route_decision(self):
+        """Resolve the signed instance route in plugin mode, or None when unconfigured."""
+        if not wb_schlen_plugin.plugin_mode_enabled():
+            return None
+        try:
+            route_table = wb_schlen_routes.RouteTable.load()
+            if not route_table.data.get("routes"):
+                return None
+            headers = getattr(self, "headers", None)
+            return route_table.resolve(dict(headers.items()) if headers is not None and hasattr(headers, "items") else {})
+        except Exception:
+            return None
+
+    def _route_model_error(self, model):
+        decision = self._route_decision()
+        if decision is None or not decision.allowed_models:
+            return ""
+        candidates = [
+            str(model or "").strip(),
+            str(getattr(self, "_client_model", "") or "").strip(),
+        ]
+        for candidate in candidates:
+            if candidate and decision.model_allowed(candidate):
+                return ""
+        return ("模型 %s 不在路由实例 %s 的允许列表（%s）中。"
+                % (model, decision.instance_id, ", ".join(decision.allowed_models)))
+
     def _request_realm(self, explicit=None):
         """Pick the upstream exit for this request.
         Priority: an explicit ?realm= argument, then the realm bound to the
-        API key, then the X-Realm header / ?realm= query, and finally the
-        global switch. Returning None lets open_upstream() fall back to
-        model-based detection.
+        API key, then the signed plugin route, then the X-Realm header /
+        ?realm= query, and finally the global switch. Returning None lets
+        open_upstream() fall back to model-based detection.
         """
         if explicit:
             return explicit
         bound = self._key_realm()
         if bound:
             return bound
+        route = self._route_decision()
+        if route is not None and route.realm:
+            return route.realm
         headers = getattr(self, "headers", None)
         header = headers.get("X-Realm") if hasattr(headers, "get") else None
         if header:
@@ -25858,14 +25891,6 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         if wb_schlen_plugin.plugin_mode_enabled():
-            try:
-                route_table = wb_schlen_routes.RouteTable.load()
-                if route_table.data.get("routes"):
-                    decision = route_table.resolve(dict(self.headers.items()) if hasattr(self.headers, "items") else {})
-                    if decision.realm:
-                        return decision.realm
-            except Exception:
-                pass
             try:
                 realms = []
                 for view in account_views():
@@ -26084,6 +26109,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(500, "account list failed: %s" % str(exc)[:200], "api_error")
             if path == "/schlen/snapshot":
                 try:
+                    encrypted_flag = (query.get("encrypted") or [""])[0].strip().lower()
+                    if encrypted_flag in ("1", "true", "yes"):
+                        password = os.environ.get("SCHLEN_SNAPSHOT_PASSWORD") or ""
+                        if not password:
+                            return self._error(
+                                400, "snapshot password is not configured",
+                                "invalid_request_error")
+                        envelope, _payload = wb_schlen_snapshot.encrypted_snapshot_payload(
+                            ACCOUNTS_DIR, password)
+                        return self._json(200, envelope)
                     return self._json(200, {
                         "mode": "masked",
                         "secretsIncluded": False,
@@ -33212,6 +33247,9 @@ class Handler(BaseHTTPRequestHandler):
             key_blocked = self._key_model_error(chat_req.get("model"))
             if key_blocked:
                 return self._error(400, key_blocked, "invalid_request_error")
+            route_blocked = self._route_model_error(chat_req.get("model"))
+            if route_blocked:
+                return self._error(400, route_blocked, "invalid_request_error")
             if req_realm == "codearts":
                 return self._handle_codearts_responses(
                     chat_req, session_key, model, want_stream, compaction,
@@ -33608,6 +33646,9 @@ class Handler(BaseHTTPRequestHandler):
             key_blocked = self._key_model_error(chat_req.get("model"))
             if key_blocked:
                 return self._anthropic_error(400, key_blocked, "invalid_request_error")
+            route_blocked = self._route_model_error(chat_req.get("model"))
+            if route_blocked:
+                return self._anthropic_error(400, route_blocked, "invalid_request_error")
             if req_realm == "codearts":
                 return self._handle_codearts_messages(
                     chat_req, session_key, model, want_stream, fp, t_start)
@@ -34274,6 +34315,9 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 return self._error(400, background_request_message(reason),
                                    "invalid_request_error")
+        route_blocked = self._route_model_error(payload.get("model"))
+        if route_blocked:
+            return self._error(400, route_blocked, "invalid_request_error")
         if path in ("/v1/responses", "/responses",
                     "/v1/responses/compact", "/responses/compact"):
             return self._handle_responses(payload)
