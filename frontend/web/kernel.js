@@ -1,3 +1,11 @@
+// The launcher and saved preferences can disagree with the active listener.
+function gatewayActiveEngine(status){
+  if(!status || (status.state && status.state!=='running')) return null;
+  const rt=status.runtime;
+  if(rt?.ok!==true || rt.draining) return null;
+  return ['go','python'].includes(rt.active_engine) ? rt.active_engine : null;
+}
+
 // Panel-only telemetry. Poll only while this settings group is visible.
 (function kernelSettings(){
   const el = id => document.getElementById('kernel'+id);
@@ -272,9 +280,9 @@
     text('State',tr(state));
     el('State').dataset.warn=state==='运行中'?'0':'1';
     const activeRoutes=d.routes ?? rt.native_routes;
-    const mode=upgrade ? (upgrade.mode==='go'?'native':'python') : d.running;
-    showMode('Running',managed?'native':mode,activeRoutes);
-    if(managed) text('Running',tr('Go 主程序'));
+    const engine=gatewayActiveEngine(d);
+    showMode('Running',engine==='go'?'native':engine,activeRoutes);
+    if(managed && engine==='go') text('Running',tr('Go 主程序'));
     showMode('Saved',d.saved?.mode,d.saved?.routes);
     text('Store',d.sqlite?'SQLite':d.sqlite===false?'JSONL':'—');
     text('Uptime',Math.floor(d.uptime_s/3600)+'h '+Math.floor(d.uptime_s%3600/60)+'m '+d.uptime_s%60+'s');
@@ -656,6 +664,12 @@
     project:['查看 Go 独立项目 ↗','查看 Go 獨立專案 ↗','View Go project ↗'],
     currentGo:['当前使用 Go 原生内核','目前使用 Go 原生核心','Running Go native'],
     currentPython:['当前使用 Python 经典内核','目前使用 Python 經典核心','Running Python classic'],
+    checking:['正在检测当前内核…','正在偵測目前核心…','Checking the running engine…'],
+    unavailable:['暂时无法确认当前内核','暫時無法確認目前核心','Unable to confirm the running engine'],
+    retry:['重新检测','重新偵測','Check again'],
+    pendingGo:['下次启动已选择 Go。','下次啟動已選擇 Go。','Go is selected for the next start.'],
+    pendingPython:['下次启动已选择 Python。','下次啟動已選擇 Python。','Python is selected for the next start.'],
+    settings:['请在设置中的网关内核页面查看切换选项。','請在設定中的閘道核心頁面查看切換選項。','See Gateway engine in Settings for switching options.'],
     fromGo:['切换到 Python 时，网关会等待在途请求结束并重启。账号、配置和 SQLite 账本继续沿用。','切換到 Python 時，閘道會等待進行中的請求結束並重新啟動。帳號、設定與 SQLite 帳本繼續沿用。','Switching to Python drains active requests and restarts the gateway. Your accounts, settings and SQLite ledger are retained.'],
     fromPython:['切换到 Go 需要兼容的 SQLite 账本。保存选择后，请手动重启启动器或容器。','切換到 Go 需要相容的 SQLite 帳本。儲存選擇後，請手動重新啟動啟動器或容器。','Go requires a compatible SQLite ledger. Restart the launcher or container after saving.'],
     locked:['启动方式已锁定内核。可确认继续使用当前内核。Docker 用户如需切换，请移除 WB_GATEWAY_ENGINE 并保留原数据挂载重建容器。','啟動方式已鎖定核心。可確認繼續使用目前核心。Docker 使用者如需切換，請移除 WB_GATEWAY_ENGINE 並保留原資料掛載重建容器。','Your launcher controls the engine. Confirm the current engine to continue. For Docker, remove WB_GATEWAY_ENGINE and recreate the container with its existing data mounts to enable switching.'],
@@ -676,7 +690,7 @@
     const lang = window.WB_I18N?.current();
     return copy[key][lang==='en' ? 2 : lang==='zh-Hant' ? 1 : 0];
   };
-  const key = 'wb-engine-choice:maintenance-v3';
+  const key = 'wb-engine-choice:maintenance-v4';
   let state = null, completed = false;
   function render(){
     if(!state) return;
@@ -685,8 +699,17 @@
     el('Title').textContent = t('title');
     el('Desc').textContent = t('desc');
     el('Project').textContent = t('project');
+    if(!state.engine){
+      el('Current').textContent = t(state.checking ? 'checking' : 'unavailable');
+      el('Detail').textContent = '';
+      python.hidden = go.hidden = el('Status').hidden = el('Error').hidden = true;
+      ack.hidden = state.checking;
+      ack.textContent = t('retry');
+      return;
+    }
     el('Current').textContent = t(isGo ? 'currentGo' : 'currentPython');
-    el('Detail').textContent = t(locked ? 'locked' : wizard ? 'wizard' : isGo ? 'fromGo' : 'fromPython');
+    const detail = locked ? (state.panelSwitch ? 'settings' : 'locked') : wizard ? 'wizard' : isGo ? 'fromGo' : 'fromPython';
+    el('Detail').textContent = (state.pending ? t(state.pending)+' ' : '') + t(detail);
     python.textContent = t(isGo ? 'toPython' : 'keepPython');
     go.textContent = t(isGo ? 'keepGo' : wizard ? 'review' : 'toGo');
     python.disabled = busy || (locked && isGo);
@@ -699,9 +722,36 @@
     el('Error').hidden = !error;
     el('Error').textContent = error ? t('failed') : '';
   }
+  async function detect(){
+    const current=state;
+    if(!current || current.checking || current.busy || completed) return;
+    current.checking=true;
+    current.engine=null;
+    render();
+    const controller=current.controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),8000);
+    let d;
+    try { d=await getJSON('/settings/gateway',{signal:controller.signal}); }
+    catch {}
+    finally { clearTimeout(timer); current.controller=null; }
+    if(state!==current || !PANEL_READY) return;
+    current.checking=false;
+    current.engine=gatewayActiveEngine(d);
+    if(current.engine){
+      current.isGo=current.engine==='go';
+      current.wizard=!current.isGo && current.wizardEnabled;
+      current.locked=!current.switchable || d.upgrade?.locked===true;
+      current.panelSwitch=!d.upgrade && !d.override && !d.runtime.managed_panel;
+      const next=d.upgrade ? d.upgrade.next : current.panelSwitch && d.pending
+        ? ({native:'go',python:'python'})[d.saved?.mode] : null;
+      current.pending=next && next!==current.engine && ['go','python'].includes(next)
+        ? (next==='go' ? 'pendingGo' : 'pendingPython') : null;
+    }
+    render();
+  }
   function show(){
     if(!PANEL_READY || !state?.ready || completed || document.querySelector('dialog[open]')) return;
-    render();
+    detect();
     dialog.showModal();
     el('Title').focus();
   }
@@ -711,7 +761,7 @@
   }
   async function choose(engine){
     const current = state;
-    if(!current || current.busy || completed) return;
+    if(!current?.engine || current.busy || completed) return;
     if(engine===current.engine){
       remember(engine);
       dialog.close();
@@ -753,27 +803,27 @@
   }
   python.onclick=()=>choose('python');
   go.onclick=()=>choose('go');
-  ack.onclick=()=>dialog.close();
+  ack.onclick=()=>state?.engine ? dialog.close() : detect();
   dialog.addEventListener('cancel',event=>event.preventDefault());
   document.addEventListener('close',show,true);
   new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-lang']});
   window.goCoreNotice = {
     async schedule(settings,wizardReady){
-      if(state || completed || !['go','python'].includes(settings.gateway_runtime_engine)) return;
+      if(state || completed || !settings) return;
       const version = String(settings.version || '2.7.4');
       try {
         const saved = localStorage.getItem(key);
         if(saved===version+':go' || saved===version+':python'){completed=true;return;}
       } catch {}
-      const engine = settings.gateway_runtime_engine;
       const current = state = {
-        engine,version,isGo:engine==='go',locked:settings.gateway_upgrade_switchable!==true,
-        wizard:engine==='python' && settings.gateway_wizard===true
+        version,switchable:settings.gateway_upgrade_switchable===true,
+        wizardEnabled:settings.gateway_wizard===true
       };
       await wizardReady;
       if(state===current){current.ready=true;show();}
     },
     reset(){
+      state?.controller?.abort();
       state=null;
       completed=false;
       if(dialog.open) dialog.close();

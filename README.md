@@ -51,7 +51,7 @@ This project is for protocol research and personal use only. Prefer the official
 
 ## Go 内核无法使用时，如何回退
 
-升级到测试版 3 后，使用任一内核首次进入面板都要明确选择。选择继续当前内核无需重启。查看独立项目不会关闭选择框。每个浏览器对本版本只需确认一次，旧版免提醒记录不影响本次选择。
+升级到测试版 4 后，使用任一内核首次进入面板都要重新确认一次，包括在测试版 3 已经确认过的浏览器。弹窗会检测实际运行的内核，单独提示下次启动的选择。检测失败时请点击「重新检测」。选择继续当前内核无需重启，查看独立项目不会关闭选择框。
 
 本项目保留内置 Go 内核，后续维护以 Python 为主。Go 内核的修复和新功能将由 [WorkBuddy2API-Hub-go](https://github.com/niyouqianma/workbuddy2api-hub-go) 提供。当前使用正常可以继续使用 Go，打开独立项目不会自动迁移数据。
 

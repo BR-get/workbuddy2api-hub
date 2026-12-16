@@ -22,14 +22,11 @@ import wb_webprompts
 
 def panel_options(app):
     """Return the non-key fields of the settings response."""
+    manager = getattr(app, "_GATEWAY_MANAGER", None)
+    engine = manager.active_engine() if manager is not None else "unknown"
     return {
         "gateway_wizard": os.environ.get("WB_WIZARD_ENABLED") == "1",
-        "gateway_runtime_engine": (
-            "go"
-            if (os.environ.get("WB_UPGRADE_MODE") == "go"
-                or getattr(getattr(app, "_HYBRID_CONTROL", None), "managed_panel", False) is True)
-            else "python"
-        ),
+        "gateway_runtime_engine": engine,
         "gateway_upgrade_switchable": (
             os.environ.get("WB_UPGRADE_LAUNCH") == "1"
             and os.environ.get("WB_UPGRADE_LOCKED") != "1"

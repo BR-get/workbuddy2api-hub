@@ -4,7 +4,65 @@ import json
 from playwright.sync_api import expect, sync_playwright
 
 from test_upgrade_launcher import Upgrade, auto
+from test_gateway_switch import GatewaySwitch, instance
 import wb_wizard
+
+
+def check_supervised(browser):
+    """Go owns the port even when its Python supervisor has saved Python for later."""
+    switch = GatewaySwitch()
+    with instance() as (gw, _, panel):
+        native = switch.change(gw, panel, switch.status(gw, panel), "native")
+        switch.change(gw, panel, native, "python", apply=False)
+        page = browser.new_page(service_workers="block")
+        page.set_default_timeout(15000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        unavailable = True
+        stalled = []
+
+        def intercept(route):
+            url = route.request.url
+            if not url.startswith(gw.base_url + "/"):
+                return route.abort()
+            if url == gw.base_url + "/settings/gateway" and unavailable:
+                if unavailable == "timeout":
+                    stalled.append(route)
+                    return
+                return route.fulfill(json=dict(state="running", running="python",
+                                               runtime=dict(ok=False, active_engine="unavailable")))
+            if url == gw.base_url + "/settings":
+                # Reproduce the stale Beta 3 hint even with a fixed backend.
+                response = route.fetch()
+                return route.fulfill(response=response, json=dict(response.json(), gateway_runtime_engine="python"))
+            return route.continue_()
+
+        page.route("**/*", intercept)
+        page.goto(gw.base_url + "/?tab=settings&group=kernel", wait_until="domcontentloaded")
+        page.fill("#panelPwdInput", "admin")
+        page.locator('button[onclick="submitPanelLogin()"]').click()
+        expect(page.locator("#gcnCurrent")).to_have_text("暂时无法确认当前内核")
+        expect(page.locator("#gcnGo")).to_be_hidden()
+        expect(page.locator("#gcnSwitchPython")).to_be_hidden()
+        unavailable = "timeout"
+        page.locator("#gcnAck").click()
+        expect(page.locator("#gcnCurrent")).to_have_text("正在检测当前内核…")
+        expect(page.locator("#gcnAck")).to_be_visible(timeout=12000)
+        expect(page.locator("#gcnCurrent")).to_have_text("暂时无法确认当前内核")
+        assert stalled
+        unavailable = False
+        for route in stalled:
+            route.abort()
+        page.locator("#gcnAck").click()
+        expect(page.locator("#gcnCurrent")).to_have_text("当前使用 Go 原生内核")
+        expect(page.locator("#gcnDetail")).to_contain_text("下次启动已选择 Python")
+        expect(page.locator("#gcnGo")).to_have_text("继续使用 Go")
+        page.locator("#gcnGo").click()
+        page.locator("#kernelRefresh").click()
+        expect(page.locator("#kernelRunning")).to_contain_text("Go")
+        expect(page.locator("#kernelSaved")).to_contain_text("Python")
+        assert not errors, errors
+        page.close()
 
 
 def check(browser, locked):
@@ -27,6 +85,7 @@ def check(browser, locked):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
             page.add_init_script("localStorage.setItem('wb-go-maintenance-notice','always')")
+            page.add_init_script("localStorage.setItem('wb-engine-choice:maintenance-v3','2.7.4:python')")
             choice = page.locator("#goCoreNoticeDialog")
             go = page.locator("#gcnGo")
             python = page.locator("#gcnSwitchPython")
@@ -48,6 +107,8 @@ def check(browser, locked):
                     expect(choice).to_be_hidden()
                     report.locator('[data-wiz="dismiss"]').click()
                 expect(choice).to_be_visible()
+                expect(page.locator("#gcnCurrent")).to_have_text("当前使用 Go 原生内核")
+                expect(go).to_have_text("继续使用 Go")
                 assert choice.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
                 page.keyboard.press("Escape")
                 expect(choice).to_be_visible()
@@ -67,10 +128,11 @@ def check(browser, locked):
                     expect(page.locator("#panelPwdInput")).to_be_visible()
                     login("python")
                     expect(choice).to_be_hidden()
-                    page.evaluate("localStorage.removeItem('wb-engine-choice:maintenance-v3')")
+                    page.evaluate("localStorage.removeItem('wb-engine-choice:maintenance-v4')")
                     page.reload(wait_until="domcontentloaded")
                     expect(choice).to_be_visible()
                     expect(python).to_have_text("继续使用 Python")
+                    expect(page.locator("#gcnCurrent")).to_have_text("当前使用 Python 经典内核")
                     page.once("dialog", lambda dialog: dialog.accept())
                     go.click()
                     expect(page.locator("#gcnAck")).to_be_visible()
@@ -88,6 +150,8 @@ def check(browser, locked):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         chrome = playwright.chromium.launch(channel="chrome", headless=True)
+        check_supervised(chrome)
+        print("PASS supervised Go, failed status retry and pending Python", flush=True)
         for forced in (False, True):
             check(chrome, forced)
             print("PASS engine choice", "locked" if forced else "round trip", flush=True)

@@ -19999,11 +19999,13 @@ async function getJSON(url, opts){
   // 键里带上 cache 档位：同一 URL 若一处走可校验、一处走 no-store，两者语义不同
   // （前者允许浏览器回 304 复用副本），合并会让其中一方悄悄拿到不该拿的副本。
   const key = cache + ' ' + url;
-  const hit = GETJSON_INFLIGHT.get(key);
+  // An independently cancellable read cannot share another caller's request.
+  const signal = opts?.signal;
+  const hit = !signal && GETJSON_INFLIGHT.get(key);
   if(hit && (Date.now() - hit.at) < GETJSON_STALE_MS) return hit.p;
   const run = async () => {
     const sentToken = PANEL_TOKEN;
-    const r = await fetch(url, {cache: cache, headers: authHeaders()});
+    const r = await fetch(url, {cache: cache, headers: authHeaders(), signal});
     if(r.status === 401 || r.status === 403){
       if(sentToken === PANEL_TOKEN) panelSessionLost();
       throw new Error('unauthorized');
@@ -20012,6 +20014,7 @@ async function getJSON(url, opts){
     return r.json();
   };
   // 落定即摘除；只摘自己那一份，别误删后来顶替的登记项（上面超时换新时会顶替）。
+  if(signal) return run();
   const entry = {p: null, at: Date.now()};
   entry.p = run().finally(() => { if(GETJSON_INFLIGHT.get(key) === entry) GETJSON_INFLIGHT.delete(key); });
   GETJSON_INFLIGHT.set(key, entry);

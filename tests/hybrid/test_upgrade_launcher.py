@@ -214,6 +214,7 @@ class Upgrade(unittest.TestCase):
             original = identity()
             with self.server(env):
                 headers = self.login("go")
+                self.assertEqual(request(self, "/settings", headers=headers)[1]["gateway_runtime_engine"], "go")
                 import wb_update_portable as portable
                 version = portable._served_version(BACKEND / "wb_proxy.py")
                 self.assertTrue(version)
@@ -227,6 +228,7 @@ class Upgrade(unittest.TestCase):
                 self.assertEqual(code, 200, data)
                 self.assertTrue(data["switching"])
                 headers = self.login("python")
+                self.assertEqual(request(self, "/settings", headers=headers)[1]["gateway_runtime_engine"], "python")
                 self.assertEqual(identity(), original)
                 self.assertEqual(history(), first)
                 self.assertEqual(request(self, route, headers=headers)[1]["upgrade"]["reason"], "rollback")
