@@ -71,7 +71,7 @@ def _normalize(path):
 def is_plugin_get_allowed(path):
     """Allowed GET routes in plugin mode (no dashboard/password endpoints)."""
     p = _normalize(path)
-    if p in ("/manage", "/", "/schlen/status", "/schlen/accounts", "/schlen/login/poll", "/favicon.ico"):
+    if p in ("/manage", "/", "/schlen/status", "/schlen/accounts", "/schlen/snapshot", "/schlen/login/poll", "/favicon.ico"):
         return True
     if p in ("/health", "/healthz", "/realm"):
         return True

@@ -124,6 +124,8 @@ import wb_stats_alias
 import wb_prompt
 import wb_prompt_hook
 import wb_schlen_plugin
+import wb_schlen_routes
+import wb_schlen_snapshot
 import wb_rescue
 import wb_modelsdev
 import wb_probes
@@ -18506,6 +18508,14 @@ def apply_prompt_hooks_to_chat(handler, chat_req, client_type):
             key_id = handler._key_id()
         except Exception:
             key_id = None
+        if wb_schlen_plugin.plugin_mode_enabled():
+            try:
+                route_table = wb_schlen_routes.RouteTable.load()
+                if route_table.data.get("routes"):
+                    route = route_table.resolve(dict(headers.items()) if headers is not None and hasattr(headers, "items") else {})
+                    source_instance = route.instance_id if route.trusted else None
+            except Exception:
+                pass
         original_model = getattr(handler, "_client_model", None) or chat_req.get("model")
         result = wb_prompt_hook.apply(
             messages,
@@ -25849,6 +25859,14 @@ class Handler(BaseHTTPRequestHandler):
             pass
         if wb_schlen_plugin.plugin_mode_enabled():
             try:
+                route_table = wb_schlen_routes.RouteTable.load()
+                if route_table.data.get("routes"):
+                    decision = route_table.resolve(dict(self.headers.items()) if hasattr(self.headers, "items") else {})
+                    if decision.realm:
+                        return decision.realm
+            except Exception:
+                pass
+            try:
                 realms = []
                 for view in account_views():
                     realm_value = str(view.get("realm") or "").strip().lower()
@@ -26064,6 +26082,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"accounts": account_views()})
                 except Exception as exc:
                     return self._error(500, "account list failed: %s" % str(exc)[:200], "api_error")
+            if path == "/schlen/snapshot":
+                try:
+                    return self._json(200, {
+                        "mode": "masked",
+                        "secretsIncluded": False,
+                        "accounts": wb_schlen_snapshot.masked_accounts(ACCOUNTS_DIR),
+                    })
+                except Exception as exc:
+                    return self._error(500, "snapshot failed: %s" % str(exc)[:200], "api_error")
             if path == "/schlen/login/poll":
                 state = (query.get("state") or [""])[0]
                 if POOL is None:

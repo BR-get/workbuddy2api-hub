@@ -38,6 +38,18 @@
 - In plugin mode, when no realm is explicitly supplied and only one realm has enabled accounts (cn in this test), `/v1/*` requests automatically select that realm.
 - Verified on device 519dbac8: cn account logged in (masked nickname `181****7879`, realm cn, domain www.codebuddy.cn), account persisted in plugin `accounts/`, `/v1/chat/completions` default realm returned `OK`, log confirmed `prompt hook: client=chat ... rules=grok_to_assit_system`.
 
+## Route table and masked snapshot (2026-12-17)
+
+- Added `wb_schlen_routes.py`: HMAC-signed `X-Schlen-Instance` / `X-Schlen-Route-Sig` trusted route table with per-instance profile/realm/allowedModels/user-prompt-hook policy; missing/spoofed/unknown identities fall back to the restricted default route; wired into plugin-mode realm selection and prompt-hook source context.
+- Added `wb_schlen_snapshot.py`: irreversible masked accounts snapshot (ZIP with `snapshot.json`, `mode=masked`, `secretsIncluded=false`) masking token/secret/password/machineId/sessionId fields; plugin endpoint `/schlen/snapshot` returns masked account data only.
+- Added `tests/_test_schlen_routes_snapshot.py` (5 tests); all prompt/plugin hook tests remain green.
+
+## Engine end-to-end via wb-proxy (2026-12-17)
+
+- FreeHand 0.1.5: `freehand --provider openai-chat --api-base http://127.0.0.1:8788/v1 --model deepseek-v4.1-flash ... -p "Reply with exactly ENGINE_OK"` returned `ENGINE_OK` through the cn WorkBuddy account.
+- OpenCode 2.5.1: `opencode run --standalone --model schlen-wb-proxy/deepseek-v4.1-flash "Reply with exactly ENGINE_OK"` returned `ENGINE_OK` through wb-proxy.
+- Grok Build 1.0.45: `GROK_CONFIG_PATH` overlay did not redirect it away from xAI auth in this build; `grok -p` asked for login and with a dummy XAI_API_KEY hit api.x.ai. Needs a build/config-path follow-up.
+
 ## Not yet done
 
 - Dashboard editor for hook rules (intentionally omitted in plugin mode; managed from ST WebView page in future).
