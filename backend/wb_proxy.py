@@ -729,8 +729,12 @@ def _bootstrap_runtime(args):
     # keeps them current in the background so no request pays for a lookup.
     global CREDITS_REFRESHER
     CREDITS_REFRESHER = wb_accounts.CreditsRefresher(POOL)
+    global CREDIT_AUTO_SYNC
+    import wb_credit_sync
+    CREDIT_AUTO_SYNC = wb_credit_sync.CreditAutoSync(sys.modules[__name__])
     if not managed:
         CREDITS_REFRESHER.start()
+        CREDIT_AUTO_SYNC.start()
     global UPDATES
     # Release discovery only: the checker asks GitHub what the newest stable
     # release is and reports it. It never downloads, replaces or restarts
@@ -764,7 +768,7 @@ class GatewayServer(ThreadingHTTPServer):
                 and _GATEWAY_MANAGER is not None and _GATEWAY_MANAGER.listener is self
                 and _GATEWAY_MANAGER.state == "running" and _HYBRID_CONTROL is not None
                 and _HYBRID_CONTROL.managed_panel):
-            self._background = (SCHEDULER, CREDITS_REFRESHER, PRICING)
+            self._background = (SCHEDULER, CREDITS_REFRESHER, PRICING, CREDIT_AUTO_SYNC)
             try:
                 for job in self._background:
                     job.start()
@@ -808,7 +812,7 @@ def _serve_forever(args):
 
 def _stop_wizard_writers():
     """Quiesce auxiliary writers before the launcher takes the data directories."""
-    jobs = [job for job in (SCHEDULER, CREDITS_REFRESHER, PRICING, UPDATES)
+    jobs = [job for job in (SCHEDULER, CREDITS_REFRESHER, CREDIT_AUTO_SYNC, PRICING, UPDATES)
             if job is not None]
     for job in jobs:
         job.stop()
