@@ -550,6 +550,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		}
 	}()
 	var usage map[string]any
+	var effort string
 	var final []byte
 	var contentType string
 	var errKind string
@@ -684,6 +685,8 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			g.hit("native", bucket)
 		}
 		attempted = true
+		// Keep the last attempted plan if acquiring a retry lease fails.
+		effort = plan.Effort
 		if provider || !chat {
 			if !chat && routeName != "embeddings" {
 				if h := p.Headers[a.UID]; len(h) > 0 && (routeName == "image" || routeName == "video") {
@@ -797,7 +800,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	} else if kind == "embeddings" {
 		kind = "embedding"
 	}
-	row := deepRow(rid, lease, model, requested, kind, outcome, status, usage, start, first, streaming, len(input.Exclude) > 0)
+	row := deepRow(rid, lease, model, requested, kind, outcome, status, usage, start, first, streaming, len(input.Exclude) > 0, effort)
 	failureMessage := "upstream request failed"
 	if outcome == "upstream_aborted" && len(usage) == 0 {
 		failureMessage = "upstream interrupted; usage pending review"
@@ -890,7 +893,7 @@ func removeSystem(body map[string]any) {
 	}
 }
 
-func deepRow(id string, l *dispatch.Lease, model, requested, kind, outcome string, status int, usage map[string]any, start time.Time, first time.Duration, stream, retry bool) map[string]any {
+func deepRow(id string, l *dispatch.Lease, model, requested, kind, outcome string, status int, usage map[string]any, start time.Time, first time.Duration, stream, retry bool, effort string) map[string]any {
 	now := time.Now()
 	row := map[string]any{"at": float64(now.UnixMilli()) / 1000, "iso": now.Format("2006-01-02T15:04:05"), "request_id": id, "gateway_event_id": id + ":0", "key": l.Key.ID, "account": l.Account.UID, "realm": l.Account.Realm, "model": model, "kind": kind, "stream": stream, "outcome": outcome, "status": status, "auto_retry": retry, "elapsed_ms": now.Sub(start).Milliseconds(), "engine": "go"}
 	if outcome != "completed" {
@@ -898,6 +901,9 @@ func deepRow(id string, l *dispatch.Lease, model, requested, kind, outcome strin
 	}
 	if requested != "" && requested != model {
 		row["requested_model"] = requested
+	}
+	if effort != "" {
+		row["reasoning_effort"] = effort
 	}
 	if first > 0 {
 		row["ttft_ms"] = first.Milliseconds()
@@ -907,18 +913,18 @@ func deepRow(id string, l *dispatch.Lease, model, requested, kind, outcome strin
 		row["usage_missing"] = true
 		row["credit"] = 0
 	}
-	for _, key := range []string{"prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "reasoning_tokens", "credit"} {
+	for _, key := range []string{"prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens", "credit"} {
 		if n, ok := usage[key]; ok && n != nil {
 			row[key] = n
 		}
 	}
 	for _, key := range []string{"prompt_tokens_details", "completion_tokens_details"} {
-		details := chatMap(usage[key])
-		for _, name := range []string{"cached_tokens", "reasoning_tokens"} {
-			if v, ok := details[name]; ok && v != nil {
-				row[name] = v
-			}
+		if v := chatMap(usage[key])["reasoning_tokens"]; v != nil {
+			row["reasoning_tokens"] = v
 		}
+	}
+	if len(usage) > 0 {
+		row["cached_tokens"] = chatCachedTokens(usage)
 	}
 	return row
 }

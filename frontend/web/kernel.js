@@ -480,7 +480,7 @@ function gatewayActiveEngine(status){
     failed:['升级未完成','升級未完成','Upgrade failed'],
     sqlite:['沿用当前 SQLite 账本，无需转换。','沿用目前的 SQLite 帳本，無需轉換。','Keep the current SQLite ledger without conversion.'],
     jsonl:['先备份历史记录，再将 JSONL 转为 SQLite。','先備份歷史紀錄，再將 JSONL 轉為 SQLite。','Back up the history, then convert JSONL to SQLite.'],
-    notice:['切换时会等待在途请求结束，服务将短暂中断。恢复后请重新登录。本项目保留 Go 内核，后续 Go 修复与更新由 WorkBuddy2API-Hub-go 提供。','切換時會等待進行中的請求結束，服務將短暫中斷。恢復後請重新登入。本專案保留 Go 核心，後續 Go 修復與更新由 WorkBuddy2API-Hub-go 提供。','Active requests will finish before a brief interruption. Sign in again when service resumes. This project retains Go. Future Go fixes and updates are available in WorkBuddy2API-Hub-go.'],
+    notice:['切换时会等待在途请求结束，服务将短暂中断。恢复后请重新登录。', '切換時會等待進行中的請求結束，服務將短暫中斷。恢復後請重新登入。', 'Active requests will finish before a brief interruption. Sign in again when service resumes.'],
     report:['升级报告','升級報告','Upgrade report'],
     accounts:['账号数','帳號數','Accounts'],requests:['历史请求','歷史請求','Historical requests'],credit:['积分','點數','Credits'],
     backup:['备份文件','備份檔案','Backup file'],
@@ -654,14 +654,29 @@ function gatewayActiveEngine(status){
   if(!dialog?.showModal) return;
   const python = el('SwitchPython'), go = el('Go'), ack = el('Ack');
   const copy = {
-    badge:['内核维护变更','核心維護變更','Engine maintenance update'],
+    badge:['网关内核', '閘道核心', 'Gateway engine'],
     title:['请选择要使用的网关内核','請選擇要使用的閘道核心','Choose your gateway engine'],
     desc:[
-      '本项目继续维护 Python 内核。内置 Go 内核可以继续使用，后续 Go 修复和新功能由 WorkBuddy2API-Hub-go 提供。如果 Go 出现请求失败或兼容问题，建议切换到 Python。',
-      '本專案繼續維護 Python 核心。內建 Go 核心可以繼續使用，後續 Go 修復與新功能由 WorkBuddy2API-Hub-go 提供。如果 Go 發生請求失敗或相容性問題，建議切換到 Python。',
-      'This project maintains Python. You can keep using the bundled Go engine. Future Go fixes and features are available in WorkBuddy2API-Hub-go. Choose Python if Go has compatibility issues.'
+      '两个项目目前同步维护 Python 和 Go 内核。如果使用 Go 时出现兼容问题，可以切换到 Python。',
+      '兩個專案目前同步維護 Python 和 Go 核心。如果使用 Go 時遇到相容性問題，可以切換到 Python。',
+      'Both projects currently maintain the Python and Go engines. If you encounter compatibility issues with Go, you can switch to Python.'
     ],
     project:['查看 Go 独立项目 ↗','查看 Go 獨立專案 ↗','View Go project ↗'],
+    rollback:[
+      '即使当前使用 Go 内核，也可以直接回退到 v2.6.1，无需先切换到 Python 内核。',
+      '即使目前使用 Go 核心，也可以直接回退至 v2.6.1，無需先切換至 Python 核心。',
+      'You can roll back to v2.6.1 directly from Go without switching to Python first.'
+    ],
+    evidence:[
+      '在使用模拟数据的隔离测试中，未发现历史数据丢失、重复记账或配置被自动覆盖。',
+      '在使用模擬資料的隔離測試中，未發現歷史資料遺失、重複記帳或設定遭自動覆寫。',
+      'In isolated tests with simulated data, we saw no lost history, duplicate charges or overwritten settings.'
+    ],
+    backup:[
+      '建议回退前先停止网关，完整备份账号、配置和用量账本。',
+      '建議回退前先停止閘道，完整備份帳號、設定和用量帳本。',
+      'Before rolling back, stop the gateway and back up all accounts, settings and usage data.'
+    ],
     currentGo:['当前使用 Go 原生内核','目前使用 Go 原生核心','Running Go native'],
     currentPython:['当前使用 Python 经典内核','目前使用 Python 經典核心','Running Python classic'],
     checking:['正在检测当前内核…','正在偵測目前核心…','Checking the running engine…'],
@@ -680,7 +695,7 @@ function gatewayActiveEngine(status){
     toGo:['切换到 Go','切換到 Go','Switch to Go'],
     toPython:['切换到 Python','切換到 Python','Switch to Python'],
     confirmPython:['确定切换到 Python 吗？请先保存其他修改。网关将短暂重启，恢复后请重新登录。','確定切換到 Python 嗎？請先儲存其他修改。閘道將短暫重新啟動，恢復後請重新登入。','Switch to Python? Save other changes first. The gateway will restart and you will need to sign in again.'],
-    confirmGo:['确定下次启动使用 Go 吗？本项目的内置 Go 内核已停止维护。保存后请手动重启。','確定下次啟動使用 Go 嗎？本專案的內建 Go 核心已停止維護。儲存後請手動重新啟動。','Use Go on the next start? This project no longer maintains the bundled Go engine. Restart manually after saving.'],
+    confirmGo:['确定下次启动使用 Go 吗？保存后请手动重启。', '確定下次啟動使用 Go 嗎？儲存後請手動重新啟動。', 'Use Go on the next start? Restart manually after saving.'],
     switching:['正在等待请求结束并切换到 Python…','正在等待請求結束並切換到 Python…','Finishing active requests and switching to Python…'],
     restart:['已保存选择。请手动重启启动器或容器使其生效。','已儲存選擇。請手動重新啟動啟動器或容器使其生效。','Choice saved. Restart your launcher or container to apply it.'],
     failed:['无法保存选择。请检查账本及启动条件，或选择继续使用当前内核。','無法儲存選擇。請檢查帳本及啟動條件，或選擇繼續使用目前核心。','Unable to save. Check the ledger and startup requirements or keep the current engine.'],
@@ -698,6 +713,9 @@ function gatewayActiveEngine(status){
     el('Badge').textContent = t('badge');
     el('Title').textContent = t('title');
     el('Desc').textContent = t('desc');
+    el('Rollback').textContent = t('rollback');
+    el('Evidence').textContent = t('evidence');
+    el('Backup').textContent = t('backup');
     el('Project').textContent = t('project');
     if(!state.engine){
       el('Current').textContent = t(state.checking ? 'checking' : 'unavailable');
@@ -810,7 +828,7 @@ function gatewayActiveEngine(status){
   window.goCoreNotice = {
     async schedule(settings,wizardReady){
       if(state || completed || !settings) return;
-      const version = String(settings.version || '2.7.4');
+      const version = String(settings.version || 'unknown');
       try {
         const saved = localStorage.getItem(key);
         if(saved===version+':go' || saved===version+':python'){completed=true;return;}

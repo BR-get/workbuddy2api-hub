@@ -1,5 +1,7 @@
 """ModelRoutes mixin for the public gateway. See wb_proxy for runtime composition."""
 
+import os
+
 import wb_codearts
 import wb_modelsdev
 import wb_raccoon
@@ -13,7 +15,7 @@ def initialize(runtime):
 
 
 def _all_models_payload(key_entry=None):
-    """?realm=all 且未定址到单号时的合并目录：按已启用出口汇总并去重。"""
+    """未定址到单号时的合并目录，按已启用出口汇总并去重。"""
     merged = []
     seen = set()
     filter_by_key = wb_settings.filter_models_by_key(app.ACCOUNTS_DIR) and bool(key_entry)
@@ -137,7 +139,13 @@ class ModelRoutes:
             return
         requested = self._request_realm()
         pinned = app.pinned_account() if hasattr(app, "pinned_account") else None
-        if requested == "all" and pinned is None:
+        # Match the Go catalog for an unbound key when cross-realm routing is on.
+        merge = requested == "all"
+        if requested is None and pinned is None:
+            override = os.environ.get("WB_GO_AUTO_ROUTE")
+            merge = (override == "1" if override is not None else
+                     wb_settings.go_options(app.ACCOUNTS_DIR)["go_auto_route"])
+        if merge and pinned is None:
             return self._json(200, _all_models_payload(self.key_entry))
         req_realm = app.CURRENT_REALM if requested in (None, "all") else requested
         if req_realm == "codearts":

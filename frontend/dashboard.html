@@ -186,18 +186,22 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 /* 网关模型清单：固定列布局 + 百分比列宽 → 占满整行、消除右侧空位；
    单元格 nowrap 防止长模型 ID / 思考档位换行，超长用省略号兜底。 */
 #modelsTable{table-layout:fixed}
-#modelsTable{min-width:980px}
+#modelsTable{min-width:1080px}
 #modelsTable th,#modelsTable td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 消费倍率列可能同时放「倍率」和「Pro Only」两枚胶囊；固定列宽下
    nowrap 会把第二枚裁掉，允许换行只让这一类行变高（#527）。 */
 #modelsTable td.rate-cell{white-space:normal;line-height:1.8}
 #modelsTable td[data-label="思考档位"],
 #modelsTable td[data-label="名称"],
-#modelsTable td[data-label="模型类型"]{white-space:normal;line-height:1.4;word-break:break-word}
+#modelsTable td[data-label="模型类型"],
+#modelsTable td.model-desc-cell{white-space:normal;line-height:1.4;word-break:break-word}
+/* 「备注」列同一格放中英两份说明，按界面语言只显示一份：切语言不重画表格。 */
+html[data-lang="en"] #modelsTable .model-desc-zh{display:none}
+html:not([data-lang="en"]) #modelsTable .model-desc-en{display:none}
 /* 采样参数：放不下时 chips 折行显示完整，不截断 */
 #modelsTable td[data-label="默认采样参数"]{white-space:normal}
 #modelsTable td[data-label="能力"],
-#modelsTable td:nth-child(4){white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.6}
+#modelsTable td:nth-child(5){white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.6}
 /* 「对外名称」列是行内输入框：单元格左右内边距收紧、输入框按 border-box 占满，
    否则 100% 宽 + min-width 会把输入框顶出单元格，被 td 的 ellipsis 裁掉一截。 */
 #modelsTable td.model-map-cell{padding-left:8px;padding-right:8px}
@@ -2651,7 +2655,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "未提供的指标显示为 —。": "Unavailable metrics are shown as —.",
     "Go 原生": "Go native",
     "Go 原生 · 实验性": "Go native · Experimental",
-    "本项目持续维护 Python 内核，保留现有 Go 内核。Go 内核的后续修复与更新请查看": "This project maintains Python and keeps the current Go engine. For future Go fixes and updates, see",
+    "两个项目目前同步维护 Python 和 Go 内核。查看": "Both projects currently maintain Python and Go. See",
     "沿用完整 Python 处理流程，默认模式。": "Default mode. Python handles all requests.",
     "Go 异常退出时自动切回 Python，不重放已发出的请求": "Switch to Python if Go exits unexpectedly. Sent requests are never replayed.",
     "仅保存": "Save only",
@@ -4204,6 +4208,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     '槽位还没有填写代理地址': 'The slot has no proxy address yet',
     '模型': 'Model',
     '模型 ID': 'Model ID',
+    'WorkBuddy 模型目录自带的模型说明': 'Model description from the WorkBuddy catalog',
     '对外名称': 'External name',
     '留空 = 用模型 ID': 'Empty = use the model ID',
     '模型价格估算': 'Model price estimate',
@@ -4948,7 +4953,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "未提供的指标显示为 —。": "未提供的指標顯示為 —。",
     "Go 原生": "Go 原生",
     "Go 原生 · 实验性": "Go 原生 · 實驗性",
-    "本项目持续维护 Python 内核，保留现有 Go 内核。Go 内核的后续修复与更新请查看": "本專案持續維護 Python 核心，保留現有 Go 核心。Go 核心的後續修復與更新請查看",
+    "两个项目目前同步维护 Python 和 Go 内核。查看": "兩個專案目前同步維護 Python 和 Go 核心。查看",
     "沿用完整 Python 处理流程，默认模式。": "沿用完整 Python 處理流程，預設模式。",
     "Go 异常退出时自动切回 Python，不重放已发出的请求": "Go 意外結束時自動切回 Python，不重送已發出的請求",
     "仅保存": "僅儲存",
@@ -5371,6 +5376,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "」的全局默认请填 0 或正整数": "」的全域性預設請填 0 或正整數",
     "一键刷新凭证": "一鍵重新整理憑證",
     "上下文窗口": "上下文視窗",
+    "WorkBuddy 模型目录自带的模型说明": "WorkBuddy 模型目錄自帶的模型說明",
     "默认采样参数": "預設取樣參數",
     "上下文缓存命中率": "上下文快取命中率",
     "上游 429": "上游 429",
@@ -5506,6 +5512,7 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "本次登录出口：": "本次登入出口：",
     "本次登录直连": "本次登入直連",
     "没有空闲的代理槽，本次登录直连": "沒有空閒的代理槽，本次登入直連",
+    "备注": "備註",
     "备注名称": "備註名稱",
     "复制": "複製",
     "复制失败:": "複製失敗:",
@@ -7634,7 +7641,7 @@ html[data-ui="next"] #pageGateway #gatewayModelsSection > .next-table-scroll{
 }
 html[data-ui="next"] #pageGateway #modelsTable{
   width:100%;
-  min-width:960px;
+  min-width:1080px;
   border-collapse:separate;
   border-spacing:0;
   table-layout:fixed;
@@ -7665,31 +7672,36 @@ html[data-ui="next"] #pageGateway #modelsTable tbody tr:hover td{
   background:var(--surface) !important;
 }
 html[data-ui="next"] #pageGateway #modelsTable :is(td,th):first-child{
-  width:18% !important;
+  width:15% !important;
   white-space:normal !important;
   overflow-wrap:anywhere;
 }
 html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(2){
-  width:10% !important;
-}
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(3){
-  width:11% !important;
-}
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(4){
-  width:13% !important;
-}
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(5),
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(6){
-  width:8% !important;
-}
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(7){
-  width:13% !important;
-}
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(8){
   width:9% !important;
 }
-html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(9){
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(3){
+  width:13% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(4){
   width:10% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(5){
+  width:11% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(6){
+  width:7% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(7){
+  width:7% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(8){
+  width:11% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(9){
+  width:8% !important;
+}
+html[data-ui="next"] #pageGateway #modelsTable :is(td,th):nth-child(10){
+  width:9% !important;
 }
 html[data-ui="next"] #pageGateway #modelsTable .badge{
   display:inline-flex;
@@ -7720,7 +7732,7 @@ html[data-ui="next"] #pageGateway #modelsTable .catalog-model-row td[data-label=
     flex-basis:216px;
   }
   html[data-ui="next"] #pageGateway #modelsTable{
-    min-width:920px;
+    min-width:1040px;
   }
 }
 
@@ -7799,7 +7811,7 @@ html[data-ui="next"] #pageGateway #modelsTable .catalog-model-row td[data-label=
   html[data-ui="next"] #pageGateway #modelsTable tbody tr:hover td{
     background:transparent !important;
   }
-  html[data-ui="next"] #pageGateway #modelsTable :is(td,th):is(:first-child,:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9)){
+  html[data-ui="next"] #pageGateway #modelsTable :is(td,th):is(:first-child,:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(10)){
     width:auto !important;
   }
 }
@@ -10321,7 +10333,7 @@ body.win-capped #pageAnalytics section.panel .usage-dimension-scroll{
   #pageAnalytics .hm-row .hm-scroll{max-width:100%}
 }
 @media (max-width:640px){
-  #modelsTable .catalog-model-row:not(.model-expanded)>td:nth-child(n+5){display:none}
+  #modelsTable .catalog-model-row:not(.model-expanded)>td:nth-child(n+6){display:none}
   #modelsTable .catalog-model-row td.model-id-cell{grid-column:1/-1;align-items:center;gap:6px}
   #modelsTable .catalog-model-row td.model-id-cell::before{display:none}
   #modelsTable .catalog-model-row td.model-id-cell label{min-width:0;white-space:normal;overflow-wrap:anywhere}
@@ -10632,6 +10644,9 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
 }
 #goCoreNoticeDialog .gcn-card strong {display:block;color:var(--fg);margin-bottom:4px}
 #goCoreNoticeDialog .gcn-card span {color:var(--dim)}
+#goCoreNoticeDialog .gcn-rollback {font-size:13px;line-height:1.55;color:var(--fg)}
+#goCoreNoticeDialog #gcnEvidence {display:block;margin:4px 0;color:var(--dim)}
+#goCoreNoticeDialog #gcnBackup {display:block}
 #goCoreNoticeDialog #gcnStatus {color:var(--accent);font-weight:500}
 #goCoreNoticeDialog #gcnError {color:var(--bad)}
 #goCoreNoticeDialog #gcnProject {display:inline-block;margin-top:8px;color:var(--accent);font-size:13px}
@@ -10862,13 +10877,18 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
     <button data-wiz="dismiss" type="button" class="primary"></button>
   </footer>
 </dialog>
-<dialog id="goCoreNoticeDialog" data-no-i18n aria-labelledby="gcnTitle" aria-describedby="gcnDesc">
+<dialog id="goCoreNoticeDialog" data-no-i18n aria-labelledby="gcnTitle" aria-describedby="gcnDesc gcnRollback gcnBackup">
   <span class="gcn-badge" id="gcnBadge"></span>
   <h2 id="gcnTitle" tabindex="-1"></h2>
   <p id="gcnDesc"></p>
   <div class="gcn-card">
     <strong id="gcnCurrent"></strong>
     <span id="gcnDetail"></span>
+  </div>
+  <div class="gcn-rollback">
+    <span id="gcnRollback"></span>
+    <span id="gcnEvidence"></span>
+    <strong id="gcnBackup"></strong>
   </div>
   <p id="gcnStatus" role="status" hidden></p>
   <p id="gcnError" role="alert" hidden></p>
@@ -11407,15 +11427,16 @@ footer .log-path summary{cursor:pointer;color:var(--accent)}
       <table id="modelsTable" class="data-cards">
         <thead>
           <tr>
-            <th style="text-align:left;width:18%">模型 ID</th>
-            <th style="text-align:left;width:10%">名称</th>
-            <th style="text-align:center;width:11%">消费倍率 / 优惠</th>
-            <th style="text-align:center;width:13%">模型能力</th>
-            <th style="text-align:center;width:8%">上下文窗口</th>
-            <th style="text-align:center;width:8%">最大输出</th>
-            <th style="text-align:left;width:13%">思考档位</th>
-            <th style="text-align:left;width:9%;white-space:nowrap">默认采样参数</th>
-            <th id="modelAliasTh" style="text-align:left;width:10%;white-space:nowrap" title="客户端用这个名字调用时，网关按本行的模型 ID 转发。留空 = 对外名称就是模型 ID 本身。填的名字不必出现在本清单里。">对外名称</th>
+            <th style="text-align:left;width:15%">模型 ID</th>
+            <th style="text-align:left;width:9%">名称</th>
+            <th style="text-align:left;width:13%" title="WorkBuddy 模型目录自带的模型说明">备注</th>
+            <th style="text-align:center;width:10%">消费倍率 / 优惠</th>
+            <th style="text-align:center;width:11%">模型能力</th>
+            <th style="text-align:center;width:7%">上下文窗口</th>
+            <th style="text-align:center;width:7%">最大输出</th>
+            <th style="text-align:left;width:11%">思考档位</th>
+            <th style="text-align:left;width:8%;white-space:nowrap">默认采样参数</th>
+            <th id="modelAliasTh" style="text-align:left;width:9%;white-space:nowrap" title="客户端用这个名字调用时，网关按本行的模型 ID 转发。留空 = 对外名称就是模型 ID 本身。填的名字不必出现在本清单里。">对外名称</th>
           </tr>
         </thead>
         <tbody></tbody>
@@ -18101,7 +18122,7 @@ function renderAvailableModels(){
   const query = MODEL_CATALOG_FILTER.trim().toLowerCase();
   const modelsList = catalogModelsData();
   const visibleModels = modelsList.filter(m => !query || [
-    m.id, m.name, m.description, m.credits,
+    m.id, m.name, m.description, m.description_zh, m.description_en, m.credits,
     m.supports_vision ? '视觉 vision' : '文本 text',
     m.supports_tool_calls ? '工具 tools' : '',
     m.supports_reasoning ? '推理 reasoning' : ''
@@ -18109,11 +18130,11 @@ function renderAvailableModels(){
   const count = document.getElementById('modelCatalogFilterCount');
   if(count) count.textContent = query ? ('显示 ' + visibleModels.length + ' / ' + modelsList.length + ' 个模型') : '';
   if(!modelsList.length){
-    tb.innerHTML = '<tr><td colspan="' + (aliasOn ? 9 : 8) + '" class="empty">暂无可用模型</td></tr>';
+    tb.innerHTML = '<tr><td colspan="' + (aliasOn ? 10 : 9) + '" class="empty">暂无可用模型</td></tr>';
     return;
   }
   if(!visibleModels.length){
-    tb.innerHTML = '<tr><td colspan="' + (aliasOn ? 9 : 8) + '"><div class="console-filter-empty"><span>没有符合当前条件的模型</span><button type="button" class="sec mini" onclick="clearModelCatalogFilter()">清除筛选</button></div></td></tr>';
+    tb.innerHTML = '<tr><td colspan="' + (aliasOn ? 10 : 9) + '"><div class="console-filter-empty"><span>没有符合当前条件的模型</span><button type="button" class="sec mini" onclick="clearModelCatalogFilter()">清除筛选</button></div></td></tr>';
     return;
   }
   tb.innerHTML = visibleModels.map(m => {
@@ -18246,6 +18267,17 @@ function renderAvailableModels(){
           : '<span style="color:var(--dim)">—</span>')
       + '</td>';
 
+    // 6b. 备注（WorkBuddy 目录自带的模型说明）：中英各一份，CSS 按界面语言只显示一份，
+    //     切换语言不必重画表格。原 description 是英文优先的那句，作为两种语言的兜底。
+    const descZh = String(m.description_zh || m.description || '').trim();
+    const descEn = String(m.description_en || m.description || '').trim();
+    const descSpan = (cls, text) => '<span class="' + cls + '" data-no-i18n'
+      + (text ? ' title="' + esc(text) + '"' : '') + '>' + (text ? esc(text) : '—') + '</span>';
+    const descCell = '<td style="text-align:left" class="model-desc-cell" data-label="备注">'
+      + descSpan('model-desc-zh', descZh)
+      + descSpan('model-desc-en', descEn)
+      + '</td>';
+
     // 7. 默认采样参数（上游对缺省请求生效的采样值；有的模型只给部分字段）
     const samples = [];
     if(m.temperature != null) samples.push('温度 ' + esc(String(m.temperature)));
@@ -18273,6 +18305,7 @@ function renderAvailableModels(){
       + '<button type="button" class="sec mini catalog-model-details" data-model="' + esc(m.id) + '"'
       + ' aria-expanded="' + expanded + '" aria-label="详情" data-label="详情" onclick="toggleCatalogModelDetails(this)"></button></td>'
       + nameCell
+      + descCell
       + '<td style="text-align:center" class="rate-cell" data-label="消费倍率">' + credBadge + '</td>'
       + '<td style="text-align:center" data-label="能力">' + capHtml + '</td>'
       + '<td style="text-align:center" data-label="上下文">' + ctx + '</td>'
@@ -19343,7 +19376,7 @@ const SORT_DENY_TABLES = new Set(['recent', 'desktopScanBody', 'creditsModalCont
    （下拉框、按钮、拼给人看的标签串）。 */
 const SORT_COL_KINDS = {
   // 末列「对外名称」是输入框（控件列不参与排序），登记成 null。
-  modelsTable:      ['text', 'text', 'num', 'text', 'num', 'num', 'text', 'text', null],
+  modelsTable:      ['text', 'text', 'text', 'num', 'text', 'num', 'num', 'text', 'text', null],
   growthTable:      ['text', 'text', 'num', 'num', 'text'],
   // 时间列是 ISO 串，字典序就是时间序，不必另给排序值。
   creditHistoryTable: ['text', 'text', 'text', 'num', 'num'],
@@ -19398,6 +19431,11 @@ try {
    不是显示出来的那个——那是给「显示的不是能排序的那个数」的列用的：剩余用量估算与
    积分获取历史的时间列显示 MM-DD HH:MM，跨年字典序就错，排序要的是 ISO 串。 */
 function cellRaw(cell){
+  if(cell.classList?.contains('model-desc-cell')){
+    const en = document.documentElement.getAttribute('data-lang') === 'en';
+    const span = cell.querySelector(en ? '.model-desc-en' : '.model-desc-zh');
+    return {text: span?.textContent.trim() || '', forced: false};
+  }
   const forced = cell.getAttribute ? cell.getAttribute('data-sort') : null;
   if(forced != null && forced !== '') return {text: String(forced), forced: true};
   return {text: String(cell.textContent == null ? '' : cell.textContent).trim(), forced: false};
