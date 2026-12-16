@@ -23899,7 +23899,7 @@ async function refreshInner(gen, polled){
         + '<td style="color:var(--think)" data-label="思考">' + (r.usage_missing ? '—' : fmt(r.reasoning_tokens)) + '</td>'
         + '<td data-label="缓存">' + (r.cache_hit_pct!=null ? r.cache_hit_pct+'%' : '—') + '</td>'
         + '<td data-label="总 token"><b>' + (r.usage_missing ? '—' : fmt(r.total_tokens)) + '</b></td>'
-        + '<td data-label="积分" style="color:var(--accent2)">' + (!r.usage_missing && r.credit != null ? Number(r.credit).toFixed(2) : '—') + '</td>'
+        + '<td data-label="积分" style="color:var(--accent2)">' + (r.credit_estimate > 0 && !Number(r.credit) ? '≈' + Number(r.credit_estimate).toFixed(2) : !r.usage_missing && r.credit != null ? Number(r.credit).toFixed(2) : '—') + '</td>'
         + '<td data-label="OpenRouter 价估算" class="cost-cell pricing-col" style="color:var(--warn)"'
         +   (costKey ? ' data-cost-key="' + esc(costKey) + '"' : '') + '>'
         +   (r.usage_missing ? '—' : fmtCost(r.cost_cny))
@@ -24523,6 +24523,12 @@ async function startDashboard(){
     setInterval(() => { if(!document.hidden) loadSchedulerStatus(); }, 30000),
     // 账号轮询只在显示账号数据的页签上跑（见 accountsTabActive）。
     setInterval(() => { if(!document.hidden && accountsTabActive()) loadAccounts(true); }, 15000),
+    // CodeArts / 小浣熊账号余额视图每 30 秒自动跟随后台防抖刷新结果更新（仅读本地缓存）。
+    setInterval(() => {
+      if(!creditAutoSyncEnabled || document.hidden || !accountsTabActive()) return;
+      if(VIEW_REALM === 'codearts' || VIEW_REALM === 'all') loadCodeartsOverview();
+      if(VIEW_REALM === 'raccoon' || VIEW_REALM === 'all') loadRaccoonOverview();
+    }, 30000),
   ];
   if(!visHookInstalled){
     visHookInstalled = true;
@@ -24531,7 +24537,13 @@ async function startDashboard(){
     document.addEventListener('visibilitychange', () => {
       if(document.hidden || !PANEL_READY) return;
       if(currentMainTab !== 'analytics') refresh(true);
-      if(accountsTabActive()) loadAccounts(true);
+      if(accountsTabActive()){
+        loadAccounts(true);
+        if(creditAutoSyncEnabled){
+          if(VIEW_REALM === 'codearts' || VIEW_REALM === 'all') loadCodeartsOverview();
+          if(VIEW_REALM === 'raccoon' || VIEW_REALM === 'all') loadRaccoonOverview();
+        }
+      }
       loadSchedulerStatus();
       if(currentMainTab === 'analytics'){ loadAnalytics(); loadAnalyticsMatrix(); }
       if(currentMainTab === 'logs' && logAutoRefresh) fetchNewLogs(false);
@@ -26055,11 +26067,13 @@ function applyOutboundTlsStatus(tls){
     ? ('最近回退时间：' + info.last_fallback_at) : '';
 }
 
+let creditAutoSyncEnabled = false;
 async function loadSettings(showToast, opts){
   const scheduleRevision = chatSchedule.revision;
   const guardRevision = creditGuardRevision;
   try {
     const data = await getJSON('/settings');
+    creditAutoSyncEnabled = data.credit_auto_sync === true;
     if(scheduleRevision === chatSchedule.revision) chatSchedule.load(data.chat_concurrency);
     const wizardReady = PANEL_READY && window.gatewayWizard?.configure(data.gateway_wizard === true, !!opts?.deferSecondary);
     if(data.gateway_wizard !== true && opts && opts.deferSecondary && data.usage_upgrade_bytes > 0 && PANEL_READY){

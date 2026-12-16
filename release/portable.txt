@@ -190,6 +190,7 @@ wb_tasks.py
 wb_board_rollups.py
 wb_ledger.py
 wb_credit_cost.py
+wb_credit_sync.py
 wb_usage_io.py
 wb_usage_sqlite.py
 wb_usage_board.py

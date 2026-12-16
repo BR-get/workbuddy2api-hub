@@ -18,6 +18,7 @@ import wb_settings
 import wb_update_request
 import wb_upstream_pool
 import wb_webprompts
+import wb_credit_sync
 
 
 def panel_options(app):
@@ -27,6 +28,7 @@ def panel_options(app):
     return {
         "gateway_wizard": os.environ.get("WB_WIZARD_ENABLED") == "1",
         "gateway_runtime_engine": engine,
+        "credit_auto_sync": wb_credit_sync.enabled(),
         "gateway_upgrade_switchable": (
             os.environ.get("WB_UPGRADE_LAUNCH") == "1"
             and os.environ.get("WB_UPGRADE_LOCKED") != "1"
