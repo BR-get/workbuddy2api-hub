@@ -49,7 +49,7 @@ func readCredentials(dir, provider string) map[string]diskCredential {
 			continue
 		}
 		switch name {
-		case "settings.json", "active_realm.json", "model_windows.json", "quota_scan.json", "state.json":
+		case "settings.json", "active_realm.json", "model_windows.json", "quota_scan.json", "state.json", "provider-catalog.json":
 			continue
 		}
 		if provider == "codearts" && !strings.HasPrefix(name, "codearts-") {

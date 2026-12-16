@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -552,6 +554,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	var contentType string
 	var errKind string
 	var first time.Duration
+	var providerErr *providerHTTPError
 	outcome := "completed"
 	streaming, _ := body["stream"].(bool)
 	for {
@@ -569,6 +572,12 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			}
 			if code < 400 || code > 599 {
 				code = 503
+			}
+			var coolErr *dispatch.CooldownError
+			if errors.As(err, &coolErr) {
+				waitSec := max(1, int(math.Ceil(coolErr.RetryAfter.Seconds())))
+				reject(429, fmt.Sprintf("all candidate accounts are cooling down (retry after %ds)", waitSec))
+				return
 			}
 			reject(code, "admission denied")
 			return
@@ -684,6 +693,10 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			if provider {
 				usage, status, err = g.deepProvider(&written, r, a, routeName, body, model)
 				blocked = errors.Is(err, errContentBlocked)
+				var httpErr *providerHTTPError
+				if errors.As(err, &httpErr) {
+					providerErr = httpErr
+				}
 				var window contextWindowError
 				if errors.As(err, &window) {
 					localMediaMessage = window.Error()
@@ -701,6 +714,17 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 				outcome = "failed"
 				if status < 400 || status > 599 {
 					status = 502
+				}
+				retry5xx := p.RetryTransient && chat && (status == 500 || status == 502 || status == 503 || status == 504)
+				if provider && !blocked && (status == 429 || retry5xx) && written.status == 0 && len(usage) == 0 && len(input.Exclude) < 2 && (len(cfg.Accounts) > 1 || candidateIndex+1 < len(candidates)) {
+					input.Exclude = append(input.Exclude, a.UID)
+					last = lease
+					lease.Release(status)
+					attempted = false
+					d.persistCooldown()
+					lease = nil
+					outcome = "completed"
+					continue
 				}
 			}
 			if status == 0 {
@@ -792,6 +816,19 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		failureMessage = errContentBlocked.Error()
 		row["message"] = failureMessage
 		row["error_code"] = "81011"
+	} else if providerErr != nil && outcome == "failed" && localMediaMessage == "" {
+		msg := providerErr.message
+		if msg == "" {
+			msg = "upstream request failed"
+		}
+		if providerErr.code != "" && !strings.Contains(msg, providerErr.code) {
+			msg = "[" + providerErr.code + "] " + msg
+		}
+		failureMessage = msg
+		row["message"] = msg
+		if providerErr.code != "" {
+			row["error_code"] = providerErr.code
+		}
 	} else if outcome == "failed" && (errKind == "header_timeout" || errKind == "transport_error") {
 		failureMessage = "upstream " + strings.ReplaceAll(errKind, "_", " ")
 		row["message"] = errKind
