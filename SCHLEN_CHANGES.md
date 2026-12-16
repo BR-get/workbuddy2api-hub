@@ -27,6 +27,10 @@
 - Plugin-mode allowlists keep `/v1/*`, `/mcp`, `/health`, `/realm`, `/models`, OAuth callbacks and `/schlen/status` reachable. Inference behavior and prompt hooks are unchanged.
 - Added `tests/_test_schlen_plugin.py` (4 tests passed); prompt hook tests remain green (7 tests).
 
+## Provider metadata (2026-12-17)
+
+- Added `provider` block to `schlen-plugin.json` and `wb_schlen_plugin.py` manifest: id `wb-proxy`, base URL `http://127.0.0.1:${PORT}/v1`, env `WB_PROXY_API_KEY`, default model `deepseek-v4.1-flash`, models `deepseek-v4.1-flash`/`deepseek-v4.1-flash-sg`, apiKeyRef `provider:wb-proxy`.
+
 ## Not yet done
 
 - Dashboard editor for hook rules (intentionally omitted in plugin mode; managed from ST WebView page in future).

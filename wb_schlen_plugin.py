@@ -42,6 +42,15 @@ PLUGIN_MANIFEST = {
         "public": False,
     },
     "promptHook": {"defaultProfile": "workbuddy_identity_default"},
+    "provider": {
+        "id": "wb-proxy",
+        "displayName": "WorkBuddy Gateway",
+        "baseUrl": "http://127.0.0.1:${PORT}/v1",
+        "envVar": "WB_PROXY_API_KEY",
+        "defaultModel": "deepseek-v4.1-flash",
+        "models": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"],
+        "apiKeyRef": "provider:wb-proxy",
+    },
 }
 
 _TRUTHY = ("1", "true", "yes", "on")

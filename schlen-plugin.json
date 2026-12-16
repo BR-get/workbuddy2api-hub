@@ -7,14 +7,23 @@
   "description": "WorkBuddy2API-Hub minimal Schlen plugin (OpenAI-compatible gateway + prompt hook)",
   "license": "MIT",
   "source": "https://github.com/BR-get/workbuddy2api-hub",
-  "capabilities": ["network", "provider-registry", "instance-network"],
+  "capabilities": [
+    "network",
+    "provider-registry",
+    "instance-network"
+  ],
   "runtime": {
     "type": "python",
     "entry": "wb_proxy.py",
-    "args": ["--port", "${PORT}"],
+    "args": [
+      "--port",
+      "${PORT}"
+    ],
     "defaultPort": 8788,
     "healthPath": "/health",
-    "env": {"SCHLEN_PLUGIN_MODE": "1"}
+    "env": {
+      "SCHLEN_PLUGIN_MODE": "1"
+    }
   },
   "management": {
     "type": "webview",
@@ -22,5 +31,19 @@
     "port": 8788,
     "public": false
   },
-  "promptHook": {"defaultProfile": "workbuddy_identity_default"}
+  "promptHook": {
+    "defaultProfile": "workbuddy_identity_default"
+  },
+  "provider": {
+    "id": "wb-proxy",
+    "displayName": "WorkBuddy Gateway",
+    "baseUrl": "http://127.0.0.1:${PORT}/v1",
+    "envVar": "WB_PROXY_API_KEY",
+    "defaultModel": "deepseek-v4.1-flash",
+    "models": [
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-sg"
+    ],
+    "apiKeyRef": "provider:wb-proxy"
+  }
 }
